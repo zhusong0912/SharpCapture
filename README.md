@@ -69,7 +69,7 @@ dotnet publish SharpCapture/SharpCapture.csproj -c Release -r win-x64
 
 - **版本号唯一来源**：`SharpCapture/version.ini` 中的 `[version] number=0.1.0`。`SharpCapture.csproj` 编译时自动读取它写入程序集版本、文件版本与产品版本；安装脚本也读取同一文件生成安装包名与卸载信息；界面（主窗、设置页、托盘菜单）显示当前版本。
 - **发版流程**：修改 `SharpCapture/version.ini`（如 `0.2.0`）→ 用 Release 重新 `dotnet publish` → 编译安装包 → 在 GitHub 创建标签 `v0.2.0` 的 Release，并上传 `SharpCapture-setup.0.2.0.exe` 作为附件（名称包含 `setup` 的 `.exe` 会被优先识别为更新安装包）。
-- **客户端更新**：程序启动约 6 秒后后台请求 `https://api.github.com/repos/zhusong0912/SharpCapture/releases/latest` 比较版本号，有新版本时通过托盘气泡提示；也可在托盘右键「检查更新」或「设置 → 关于与更新」手动检查。点击「下载并安装」会下载安装包（GitHub 直连失败时自动尝试 `ghproxy.net` / `ghfast.top` 镜像），随后静默安装并自动重新启动程序。
+- **客户端更新**：程序启动约 6 秒后后台请求 `https://api.github.com/repos/zhusong0912/SharpCapture/releases/latest` 比较版本号，有新版本时通过托盘气泡提示；也可在托盘右键「检查更新」或「设置 → 关于与更新」手动检查。点击「下载并安装」会下载安装包并静默安装、自动重启。「设置 → 关于与更新」可选择下载源：自动（默认，直连速度持续低于 120KB/s 时 8 秒后切换镜像）、GitHub 直连、ghproxy 镜像、ghfast 镜像；进度条会显示当前下载源、百分比和实时速度。
 
 ## 使用说明
 

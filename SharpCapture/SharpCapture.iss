@@ -48,6 +48,9 @@ AppMutex=SharpCapture_SingleInstance
 CloseApplications=yes
 RestartApplications=no
 ; 安装到当前用户的 Program Files，无需管理员权限；开机自启写 HKCU，与当前用户一致。
+; DisableDirPage=no：即使检测到旧版本安装目录，也始终显示「选择目标位置」页，方便用户换磁盘。
+DisableDirPage=no
+AlwaysShowDirOnReadyPage=yes
 DefaultDirName={userpf}\SharpCapture
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName} {#MyAppVersion}

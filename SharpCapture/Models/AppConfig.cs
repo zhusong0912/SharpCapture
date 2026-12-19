@@ -19,6 +19,9 @@ public sealed class AppConfig
     public string TargetLanguage { get; set; } = "zh-CN";
     public int SpeechRate { get; set; }
 
+    /// <summary>更新包下载源：auto / github / ghproxy / ghfast</summary>
+    public string UpdateDownloadSource { get; set; } = "auto";
+
     // ===== 翻译 =====
     public string TranslateEngine { get; set; } = "QwenGguf";
     public string OcrLanguage { get; set; } = "ch";

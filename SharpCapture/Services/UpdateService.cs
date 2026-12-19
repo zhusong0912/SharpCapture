@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -124,7 +125,7 @@ public static class UpdateService
                 Version = latestVersion,
                 TagName = tag ?? "",
                 Title = GetString(root, "name"),
-                ReleaseNotes = GetString(root, "body"),
+                ReleaseNotes = PlainTextFromMarkdown(GetString(root, "body")),
                 ReleaseUrl = releaseUrl,
                 AssetName = assetName,
                 DownloadUrl = downloadUrl,
@@ -155,14 +156,22 @@ public static class UpdateService
         }
     }
 
+    private sealed record DownloadSource(string Name, string Url);
+
+    private sealed class SlowDownloadException : IOException
+    {
+        public SlowDownloadException(string message) : base(message) { }
+    }
+
     /// <summary>
-    /// 下载安装包到临时目录。先直连 GitHub，失败时依次尝试镜像；带进度回调。
-    /// 返回下载完成后的安装包路径。
+    /// 下载安装包到临时目录。按用户选择的下载源依次尝试；自动模式下若某个源速度过慢，
+    /// 会在 8 秒后自动切换到下一个镜像，而不是一直卡在低速直连上。
     /// </summary>
     public static async Task<string> DownloadInstallerAsync(
         UpdateInfo info,
         IProgress<(int percent, string status)>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string preferredSource = "auto")
     {
         if (!info.HasInstaller) throw new InvalidOperationException("该版本没有可下载的安装包");
 
@@ -179,36 +188,52 @@ public static class UpdateService
             return targetPath;
         }
 
-        var urls = BuildDownloadUrls(info.DownloadUrl!);
+        var sources = BuildDownloadSources(info.DownloadUrl!, preferredSource);
         Exception? lastError = null;
         using var downloadHttp = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         downloadHttp.DefaultRequestHeaders.UserAgent.ParseAdd($"SharpCapture/{AppInfo.Version}");
 
-        foreach (var url in urls)
+        foreach (var source in sources)
         {
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            attemptCts.CancelAfter(TimeSpan.FromMinutes(10)); // 单个源最多等 10 分钟，卡死时切下一个
+
             try
             {
-                if (File.Exists(tempPath)) File.Delete(tempPath);
+                TryDelete(tempPath);
+                progress?.Report((0, $"正在从 {source.Name} 下载…"));
 
-                using var response = await downloadHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var response = await downloadHttp.GetAsync(
+                    source.Url, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
                 response.EnsureSuccessStatusCode();
 
                 var totalBytes = response.Content.Headers.ContentLength ?? info.AssetSize;
-                await using var contentStream = await response.Content.ReadAsStreamAsync(ct);
+                await using var contentStream = await response.Content.ReadAsStreamAsync(attemptCts.Token);
                 await using var fileStream = new FileStream(
                     tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
 
                 var buffer = new byte[81920];
                 long totalRead = 0;
                 var lastPercent = -1;
-                progress?.Report((0, "正在连接下载服务器…"));
+                var sw = Stopwatch.StartNew();
 
                 while (true)
                 {
-                    var read = await contentStream.ReadAsync(buffer, ct);
+                    var read = await contentStream.ReadAsync(buffer, attemptCts.Token);
                     if (read == 0) break;
-                    await fileStream.WriteAsync(buffer.AsMemory(0, read), ct);
+                    await fileStream.WriteAsync(buffer.AsMemory(0, read), attemptCts.Token);
                     totalRead += read;
+
+                    var elapsed = sw.Elapsed.TotalSeconds;
+                    var speed = elapsed > 0.5 ? totalRead / elapsed : 0;
+
+                    // 自动模式：8 秒后仍低于 120KB/s，判定为低速源，换镜像重下
+                    if (elapsed >= 8 && speed < 120 * 1024)
+                        throw new SlowDownloadException($"{source.Name} 速度过慢");
+
+                    var speedText = speed >= 1024 * 1024
+                        ? $"{speed / 1024 / 1024:F1} MB/s"
+                        : $"{speed / 1024:F0} KB/s";
 
                     if (totalBytes > 0)
                     {
@@ -216,16 +241,17 @@ public static class UpdateService
                         if (percent != lastPercent)
                         {
                             lastPercent = percent;
-                            progress?.Report((percent, $"下载中 {percent}%  {FormatSize(totalRead)} / {FormatSize(totalBytes)}"));
+                            progress?.Report((percent,
+                                $"{source.Name} {percent}%  {FormatSize(totalRead)} / {FormatSize(totalBytes)}  {speedText}"));
                         }
                     }
                     else
                     {
-                        progress?.Report((-1, $"已下载 {FormatSize(totalRead)}"));
+                        progress?.Report((-1, $"{source.Name} 已下载 {FormatSize(totalRead)}  {speedText}"));
                     }
                 }
 
-                await fileStream.FlushAsync(ct);
+                await fileStream.FlushAsync(attemptCts.Token);
                 fileStream.Close();
 
                 var actual = new FileInfo(tempPath).Length;
@@ -233,10 +259,15 @@ public static class UpdateService
                     throw new IOException($"安装包不完整：期望 {FormatSize(info.AssetSize)}，实际 {FormatSize(actual)}");
 
                 File.Move(tempPath, targetPath, overwrite: true);
-                progress?.Report((100, "下载完成"));
+                progress?.Report((100, $"下载完成（来源：{source.Name}）"));
                 return targetPath;
             }
-            catch (OperationCanceledException)
+            catch (SlowDownloadException ex)
+            {
+                lastError = ex;
+                progress?.Report((-1, $"{source.Name} 速度过慢，正在切换下载源…"));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 TryDelete(tempPath);
                 throw;
@@ -244,6 +275,10 @@ public static class UpdateService
             catch (Exception ex)
             {
                 lastError = ex;
+                progress?.Report((-1, $"{source.Name} 下载失败：{ex.Message}，正在尝试下一个源…"));
+            }
+            finally
+            {
                 TryDelete(tempPath);
             }
         }
@@ -254,10 +289,17 @@ public static class UpdateService
     /// <summary>启动已下载的安装包并自动安装；调用方随后应退出当前程序</summary>
     public static void RunInstaller(string installerPath)
     {
-        // 稍等 1 秒再启动安装程序，确保当前进程已经释放 exe/dll 文件锁。
-        var args = $"/c timeout /t 1 /nobreak >nul & start \"\" \"{installerPath}\" " +
-                   "/SILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS";
-        var psi = new ProcessStartInfo("cmd.exe", args)
+        // 安装包设置了 AppMutex，旧进程还在时会直接取消安装（静默模式下无任何提示）。
+        // 因此用 PowerShell 守护进程等待 SharpCapture.exe 真正退出后再启动安装，最多等 60 秒。
+        static string Ps(string s) => "'" + s.Replace("'", "''") + "'";
+
+        var command =
+            "$deadline=(Get-Date).AddSeconds(60); " +
+            "while ((Get-Process SharpCapture -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }; " +
+            "Start-Process -FilePath " + Ps(installerPath) + " " +
+            "-ArgumentList '/SILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS'";
+
+        var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -WindowStyle Hidden -Command " + command)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -294,17 +336,55 @@ public static class UpdateService
         return true;
     }
 
-    private static string[] BuildDownloadUrls(string url)
+    private static IReadOnlyList<DownloadSource> BuildDownloadSources(string url, string preferred)
     {
-        var list = new List<string> { url };
-        if (url.Contains("github.com", StringComparison.OrdinalIgnoreCase) ||
-            url.Contains("githubusercontent.com", StringComparison.OrdinalIgnoreCase))
+        var direct = new DownloadSource("GitHub 直连", url);
+        var isGithub = url.Contains("github.com", StringComparison.OrdinalIgnoreCase) ||
+                       url.Contains("githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+        if (!isGithub) return new[] { direct };
+
+        var ghproxy = new DownloadSource("ghproxy 镜像", "https://ghproxy.net/" + url);
+        var ghfast = new DownloadSource("ghfast 镜像", "https://ghfast.top/" + url);
+
+        return preferred.ToLowerInvariant() switch
         {
-            // GitHub 直连失败时的镜像回退（与模型下载一致，国内可用）
-            list.Add("https://ghproxy.net/" + url);
-            list.Add("https://ghfast.top/" + url);
+            "github" => new[] { direct },
+            "ghproxy" => new[] { ghproxy, direct, ghfast },
+            "ghfast" => new[] { ghfast, direct, ghproxy },
+            _ => new[] { direct, ghproxy, ghfast } // auto：直连慢则自动换镜像
+        };
+    }
+
+    /// <summary>
+    /// GitHub Release 的 body 是 Markdown，而设置页用普通 TextBox 显示。
+    /// 这里做一次轻量转换，避免用户看到 ## / ** 等原始符号。
+    /// </summary>
+    private static string PlainTextFromMarkdown(string markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown)) return "";
+
+        var text = markdown.Replace("\r\n", "\n").Replace('\r', '\n');
+        var sb = new StringBuilder();
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.TrimEnd();
+            var trimmed = line.TrimStart();
+
+            if (trimmed.StartsWith("```")) continue; // 跳过代码块围栏
+            if (trimmed.StartsWith('#'))
+                line = trimmed.TrimStart('#', ' ');
+            else if (trimmed.StartsWith("- ") || trimmed.StartsWith("* "))
+                line = "• " + trimmed[2..];
+            else if (trimmed.StartsWith("> "))
+                line = trimmed[2..];
+
+            line = line.Replace("**", "").Replace("__", "").Replace("`", "");
+            line = Regex.Replace(line, @"!\[([^\]]*)\]\([^)]+\)", "$1");
+            line = Regex.Replace(line, @"\[([^\]]+)\]\(([^)]+)\)", "$1 ($2)");
+            sb.AppendLine(line);
         }
-        return list.ToArray();
+
+        return Regex.Replace(sb.ToString(), @"\n{3,}", "\n\n").Trim();
     }
 
     private static string GetString(JsonElement element, string name)

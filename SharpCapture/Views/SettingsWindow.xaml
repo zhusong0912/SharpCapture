@@ -626,6 +626,19 @@
                                            Foreground="#FF6B727C" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
                             </StackPanel>
 
+                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                <TextBlock Text="下载源" FontSize="12" Foreground="#FF6B727C" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <ComboBox x:Name="CmbUpdateSource" Width="150" Height="28" FontSize="12"
+                                          SelectedValuePath="Tag" VerticalContentAlignment="Center">
+                                    <ComboBoxItem Content="自动（推荐）" Tag="auto"/>
+                                    <ComboBoxItem Content="GitHub 直连" Tag="github"/>
+                                    <ComboBoxItem Content="ghproxy 镜像" Tag="ghproxy"/>
+                                    <ComboBoxItem Content="ghfast 镜像" Tag="ghfast"/>
+                                </ComboBox>
+                                <TextBlock Text="自动模式会在直连速度过慢时切换镜像" FontSize="11" Foreground="#FFA8ADB5"
+                                           VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+
                             <StackPanel x:Name="UpdateDownloadPanel" Visibility="Collapsed" Margin="0,12,0,0">
                                 <ProgressBar x:Name="PbUpdate" Height="8" Minimum="0" Maximum="100" Value="0"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0">

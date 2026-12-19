@@ -619,8 +619,9 @@ public partial class SettingsWindow : Window
         {
             TxtModelStatus.Text = IsCustomModel() ? "已就绪（本地模型，可离线翻译）" : "已就绪（可离线翻译）";
             TxtModelStatus.Foreground = new SolidColorBrush(Color.FromRgb(0x1A, 0x9A, 0x5A));
-            BtnDownload.Content = IsCustomModel() ? "下载默认模型（约 1.04GB）" : "重新下载";
-            BtnDownload.IsEnabled = true;
+            BtnDownload.Content = IsCustomModel() ? "已安装本地模型（无需下载）" : "已安装（无需下载）";
+            BtnDownload.IsEnabled = false;
+            BtnDownload.ToolTip = "翻译模型已就绪。如需重新下载或更换，请先删除模型文件，或使用「选择本地模型…」。";
             ModelDownloadSucceeded = true;
         }
         else
@@ -629,6 +630,7 @@ public partial class SettingsWindow : Window
             TxtModelStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xC0, 0x50, 0x1A));
             BtnDownload.Content = "下载模型（约 1.04GB）";
             BtnDownload.IsEnabled = true;
+            BtnDownload.ToolTip = null;
         }
     }
 
@@ -753,14 +755,14 @@ public partial class SettingsWindow : Window
         {
             TxtDownloadStatus.Text = "已取消下载";
             TxtModelStatus.Text = "未下载";
-            BtnDownload.IsEnabled = true;
+            BtnDownload.IsEnabled = !(_downloader?.IsModelReady() ?? false);
             return false;
         }
         catch (Exception ex)
         {
             TxtDownloadStatus.Text = "下载失败：" + ex.Message;
             TxtModelStatus.Text = "下载失败";
-            BtnDownload.IsEnabled = true;
+            BtnDownload.IsEnabled = !(_downloader?.IsModelReady() ?? false);
             return false;
         }
         finally
@@ -786,15 +788,18 @@ public partial class SettingsWindow : Window
         {
             TxtOcrStatus.Text = "已安装（可识别中文）";
             TxtOcrStatus.Foreground = new SolidColorBrush(Color.FromRgb(0x1A, 0x9A, 0x5A));
-            BtnOcrDownload.Content = "重新下载（约 16MB）";
+            BtnOcrDownload.Content = "已安装（无需下载）";
+            BtnOcrDownload.IsEnabled = false;
+            BtnOcrDownload.ToolTip = "中文 OCR 模型已安装。如需重新下载，请先删除模型文件。";
         }
         else
         {
             TxtOcrStatus.Text = "未安装（当前只能识别英文，中文截图会识别不出文字）";
             TxtOcrStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xC0, 0x50, 0x1A));
             BtnOcrDownload.Content = "下载中文 OCR 模型（约 16MB）";
+            BtnOcrDownload.IsEnabled = true;
+            BtnOcrDownload.ToolTip = null;
         }
-        BtnOcrDownload.IsEnabled = true;
     }
 
     private void BtnOcrDownload_Click(object sender, RoutedEventArgs e) => _ = StartOcrDownloadAsync();
@@ -836,7 +841,8 @@ public partial class SettingsWindow : Window
         }
         finally
         {
-            BtnOcrDownload.IsEnabled = true;
+            // 下载成功后保持禁用（RefreshOcrStatus 已判定已安装），失败/取消时恢复可点
+            BtnOcrDownload.IsEnabled = !_ocrDownloader.IsReady();
             BtnOcrCancel.Visibility = Visibility.Collapsed;
             _ocrCts?.Dispose();
             _ocrCts = null;
@@ -872,6 +878,10 @@ public partial class SettingsWindow : Window
         TxtNavVersion.Text = $"版本 {AppInfo.VersionText}";
         TxtAboutVersion.Text = $"版本 {AppInfo.VersionText}";
         TxtUpdateRepo.Text = $"更新源：{AppInfo.LatestReleaseApiUrl}";
+
+        var source = string.IsNullOrWhiteSpace(_config.UpdateDownloadSource) ? "auto" : _config.UpdateDownloadSource;
+        if (source is not ("auto" or "github" or "ghproxy" or "ghfast")) source = "auto";
+        CmbUpdateSource.SelectedValue = source;
     }
 
     private void SetUpdateStatus(string text, Color color)
@@ -998,7 +1008,8 @@ public partial class SettingsWindow : Window
             });
 
             var info = _latestUpdate;
-            var installerPath = await UpdateService.DownloadInstallerAsync(info, progress, _updateCts.Token);
+            var downloadSource = CmbUpdateSource.SelectedValue as string ?? _config.UpdateDownloadSource ?? "auto";
+            var installerPath = await UpdateService.DownloadInstallerAsync(info, progress, _updateCts.Token, downloadSource);
             PbUpdate.IsIndeterminate = false;
             PbUpdate.Value = 100;
             TxtUpdateProgress.Text = "下载完成";
@@ -1053,6 +1064,7 @@ public partial class SettingsWindow : Window
         _config.TranslateWindowTopmost = ChkTranslateTopmost.IsChecked ?? false;
         _config.TranslateEngine = CurrentEngineId;
         _config.SourceLanguage = (CmbSourceLanguage.SelectedValue as string) ?? "auto";
+        _config.UpdateDownloadSource = CmbUpdateSource.SelectedValue as string ?? "auto";
         var tgt = (CmbTargetLanguage.SelectedValue as string) ?? "zh-CN";
         _config.TargetLanguage = LanguageCatalog.IsAuto(tgt) ? "zh-CN" : tgt;
         SaveOnlineSettings();
