@@ -40,7 +40,7 @@
 ## 系统要求
 
 - **系统**：Windows 10 / 11 x64
-- **运行时**：.NET 8 Desktop Runtime（x64），即 `Microsoft.WindowsDesktop.App 8.0`
+- **运行时**：无需预装。程序采用自包含发布，已把 .NET 8 桌面运行时打进安装包；机器上装了 .NET 6/7/8/10 都不影响，也不会被使用。
 - **可选**：Inno Setup 6.5+（仅打安装包时需要）
 
 ## 快速开始
@@ -54,16 +54,22 @@
 ```bash
 git clone <本仓库地址>
 cd <仓库目录>
-dotnet build SharpCapture/SharpCapture.csproj -c Release
+dotnet publish SharpCapture/SharpCapture.csproj -c Release -r win-x64
 ```
 
-构建产物位于 `SharpCapture/bin/Release/net8.0-windows/`（或 Debug 配置下的同名目录）。运行 `SharpCapture.exe` 即可。
+发布产物位于 `SharpCapture/bin/Publish/`，运行其中的 `SharpCapture.exe` 即可。`csproj` 已固定 `RuntimeIdentifier=win-x64`、`SelfContained=true`，所以产物自带 .NET 8 运行时，无需在目标机安装 .NET；未压缩产物约 200MB 出头。
 
-> 说明：程序为框架依赖（`SelfContained=false`），并把 `RuntimeIdentifier` 固定为 `win-x64`，只复制 Windows 原生依赖，产物体积约几十 MB。
+> 说明：如果确实想改回框架依赖以减小体积，可把 `csproj` 中的 `SelfContained` 改为 `false`，此时目标机需要 .NET 8 Desktop Runtime（x64）；项目已设置 `RollForward=Major`，这种模式下只有 .NET 10 的机器也能运行。
 
 ### 打安装包
 
-用 Inno Setup 6 打开 `SharpCapture/SharpCapture.iss`，按 `F9` 编译，安装包输出到仓库上一级目录。
+先用 `dotnet publish SharpCapture/SharpCapture.csproj -c Release -r win-x64` 生成 `SharpCapture/bin/Publish/`，再用 Inno Setup 6 打开 `SharpCapture/SharpCapture.iss`，按 `F9` 编译，安装包输出到仓库上一级目录，文件名形如 `SharpCapture-setup.0.1.0.exe`。由于内含 .NET 运行时，安装包实测约 **69MB**（发布目录未压缩约 207MB，Inno Setup 固实压缩后 68.6MB，已包含 OCR 模型）；远程更新下载量也按这个大小估算。
+
+### 版本号与自动更新
+
+- **版本号唯一来源**：`SharpCapture/version.ini` 中的 `[version] number=0.1.0`。`SharpCapture.csproj` 编译时自动读取它写入程序集版本、文件版本与产品版本；安装脚本也读取同一文件生成安装包名与卸载信息；界面（主窗、设置页、托盘菜单）显示当前版本。
+- **发版流程**：修改 `SharpCapture/version.ini`（如 `0.2.0`）→ 用 Release 重新 `dotnet publish` → 编译安装包 → 在 GitHub 创建标签 `v0.2.0` 的 Release，并上传 `SharpCapture-setup.0.2.0.exe` 作为附件（名称包含 `setup` 的 `.exe` 会被优先识别为更新安装包）。
+- **客户端更新**：程序启动约 6 秒后后台请求 `https://api.github.com/repos/zhusong0912/SharpCapture/releases/latest` 比较版本号，有新版本时通过托盘气泡提示；也可在托盘右键「检查更新」或「设置 → 关于与更新」手动检查。点击「下载并安装」会下载安装包（GitHub 直连失败时自动尝试 `ghproxy.net` / `ghfast.top` 镜像），随后静默安装并自动重新启动程序。
 
 ## 使用说明
 
@@ -101,14 +107,17 @@ dotnet build SharpCapture/SharpCapture.csproj -c Release
 ├── SharpCapture/                  # 主程序（WPF，net8.0-windows）
 │   ├── App.xaml / App.xaml.cs      # 启动、托盘、热键分发、各窗口调度
 │   ├── MainWindow.xaml             # 主窗口
+│   ├── version.ini                 # 版本号唯一来源（发版只改这里）
 │   ├── Models/                     # AppConfig、语言目录、热键/翻译配置
-│   ├── Services/                   # 截图、滚动拼接、OCR、朗读、热键、配置、自启等
+│   ├── Services/                   # 截图、滚动拼接、OCR、朗读、热键、配置、自启、远程更新等
+│   │   ├── AppInfo.cs              # 应用名称、版本号与仓库地址
+│   │   ├── UpdateService.cs        # GitHub Releases 检查更新、下载安装包、启动安装
 │   │   ├── Translation/            # 翻译工作流与各翻译引擎（本地 Qwen / 微软 / 谷歌 / OpenAI 兼容）
 │   │   └── ...
 │   ├── Views/                      # 截图遮罩、翻译窗、设置窗、下载窗、贴图窗等
 │   ├── Assets/                     # 应用图标与图标源文件
 │   ├── Installer/Languages/        # Inno Setup 简体中文语言包
-│   └── SharpCapture.iss            # 安装包脚本
+│   └── SharpCapture.iss            # 安装包脚本（版本号读取 version.ini）
 ├── 开发问题记录.md                  # 开发过程踩坑记录（根因 → 修复 → 预防）
 ├── LICENSE
 └── README.md

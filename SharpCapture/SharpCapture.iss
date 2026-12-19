@@ -1,7 +1,9 @@
 ; 锐截 SharpCapture —— Inno Setup 6 安装脚本
 ;
 ; 编译方法：安装 Inno Setup 6 后，用 Inno Setup Compiler 打开本文件，按 F9 编译。
-;           输出到项目上一级目录（SharpCapture-setup.0.1.0.exe）
+;           输出到项目上一级目录（SharpCapture-setup.<版本号>.exe）
+;           版本号统一从同目录 version.ini 读取，与程序集版本、界面显示、远程更新共用一份，
+;           发版只需修改 version.ini 后重新 publish 与编译安装包。
 ; 中文语言：Installer\Languages\ChineseSimplified.isl（Inno Setup 6.5+，已随项目附带）
 ;
 ; 设计说明（相对旧版脚本的修正）：
@@ -17,15 +19,18 @@
 ;      扁平到 exe 根目录的 onnxruntime.dll、libSkiaSharp.dll 等，装完 OCR 直接失效。
 ;      通配符可避免以后新增依赖再次漏打包。
 ;
-; 提示：程序是框架依赖（SelfContained=false），目标机需要 .NET 8 桌面运行时。
-;       若目标机没有，请先安装 .NET 8 Desktop Runtime (x64)。
+; 提示：程序为自包含发布（SelfContained=true），.NET 8 桌面运行时已打进安装包，
+;       目标机无需预装任何 .NET 运行时；代价是安装包约 90～100MB（已含 OCR 模型）。
 
 #define MyAppName "锐截 SharpCapture"
-#define MyAppVersion "0.1.0"
+; 版本号唯一来源：version.ini 的 [version] number。缺少该文件时回退到 0.1.0。
+#define MyAppVersion Trim(ReadIni(AddBackslash(SourcePath) + "version.ini", "version", "number", "0.1.1"))
 #define MyAppPublisher "旧时光的信"
 #define MyAppExeName "SharpCapture.exe"
 #define MyAppRunKey "SharpCapture"
-#define MySourceDir "bin\Debug\net8.0-windows"
+; 发布产物目录：先执行 dotnet publish -c Release -r win-x64
+; csproj 已配置 SelfContained=true 且 PublishDir=bin\Publish，脚本只认这个目录。
+#define MySourceDir "bin\Publish"
 #define DoubleAmp(Value) StringChange(Value, "&", "&&")
 
 [Setup]
@@ -34,6 +39,14 @@ AppId={{6E0E0BE9-C0F3-45BA-895E-5E6CE72634DD}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoProductVersion={#MyAppVersion}.0
+VersionInfoDescription={#MyAppName} 安装程序
+; 程序启动时持有 SharpCapture_SingleInstance 互斥量，安装/覆盖前由安装器识别并请求关闭
+AppMutex=SharpCapture_SingleInstance
+; 覆盖安装时先关闭正在运行的旧版本，安装结束后静默更新由 [Run] 自动重新启动
+CloseApplications=yes
+RestartApplications=no
 ; 安装到当前用户的 Program Files，无需管理员权限；开机自启写 HKCU，与当前用户一致。
 DefaultDirName={userpf}\SharpCapture
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -43,7 +56,7 @@ ArchitecturesAllowed=x64compatible
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..
-OutputBaseFilename=SharpCapture-setup.0.1.0
+OutputBaseFilename=SharpCapture-setup.{#MyAppVersion}
 SetupIconFile=Assets\app.ico
 SolidCompression=yes
 WizardStyle=modern dynamic
@@ -57,8 +70,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; 主程序与所有扁平依赖（含 onnxruntime.dll / libSkiaSharp.dll / onnxruntime_providers_shared.dll）
-Source: "{#MySourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; 主程序与所有扁平依赖（自包含运行时含 createdump.exe 等；OCR 原生库 onnxruntime.dll / libSkiaSharp.dll 也在根目录）
+Source: "{#MySourceDir}\*.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MySourceDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MySourceDir}\*.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MySourceDir}\*.pdb"; DestDir: "{app}"; Flags: ignoreversion
@@ -74,6 +87,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#DoubleAmp(MyAppName)}}"; Flags: nowait postinstall skipifsilent
+; 程序内「下载并安装更新」使用 /SILENT 参数安装，安装完成后自动重新启动程序
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: IsSilentInstall
 
 [Code]
 // 安装时不写开机自启（交由程序设置项控制），卸载时清理残留启动项。
@@ -81,4 +96,9 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#MyAppRunKey}');
+end;
+
+function IsSilentInstall: Boolean;
+begin
+  Result := WizardSilent;
 end;

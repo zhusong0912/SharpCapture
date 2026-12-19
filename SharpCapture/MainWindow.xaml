@@ -14,7 +14,7 @@
         </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0" Text="锐截 SharpCapture" FontSize="22" FontWeight="SemiBold"/>
-        <TextBlock Grid.Row="1" Text="截图 · 贴图 · 翻译  —  阶段 01 演示" FontSize="13" 
+        <TextBlock x:Name="TxtSubtitle" Grid.Row="1" Text="截图 · 贴图 · 翻译" FontSize="13" 
                    Foreground="#666" Margin="0,6,0,18"/>
 
         <StackPanel Grid.Row="2">

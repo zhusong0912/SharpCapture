@@ -1,4 +1,5 @@
 ﻿using System.Windows;
+using SharpCapture.Services;
 
 namespace SharpCapture;
 
@@ -11,6 +12,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        TxtSubtitle.Text = $"截图 · 贴图 · 翻译  ·  版本 {AppInfo.VersionText}";
         // 关闭主窗只是隐藏到托盘，不退出程序（退出只有托盘右键「退出」）
         Closing += (_, e) =>
         {

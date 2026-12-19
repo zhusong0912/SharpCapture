@@ -96,6 +96,23 @@ public partial class App : System.Windows.Application
         var main = new MainWindow();
         MainWindow = main;
         main.Hide();
+
+        // 9. 后台静默检查远程更新（失败不打扰；发现新版本用托盘气泡提示）
+        if (_config.ShowTrayIcon)
+            _ = CheckUpdatesOnStartupAsync();
+    }
+
+    /// <summary>启动后延迟几秒检查 GitHub Releases，有新版本时通过托盘气泡提示</summary>
+    private async Task CheckUpdatesOnStartupAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(6));
+            var result = await UpdateService.CheckForUpdatesAsync();
+            if (result.Success && result.HasUpdate && result.Latest != null)
+                _tray?.ShowUpdateAvailable(result.Latest);
+        }
+        catch { /* 后台检查失败静默忽略，不影响正常使用 */ }
     }
 
     /// <summary>全局按键：Ctrl 转发给贴图管理器；滚动长截图进行中 Esc 取消</summary>
@@ -635,7 +652,8 @@ public partial class App : System.Windows.Application
     }
 
     /// <summary>打开设置窗口。onSaved 回调在用户保存时重新注册热键，即时生效。</summary>
-    private SettingsWindow OpenSettings(bool openModelPage = false, bool autoDownload = false)
+    private SettingsWindow OpenSettings(bool openModelPage = false, bool autoDownload = false,
+        bool openAboutPage = false, bool autoCheckUpdate = false)
     {
         SettingsWindow? window = null;
         window = new SettingsWindow(
@@ -651,7 +669,9 @@ public partial class App : System.Windows.Application
                     InvalidateWorkflow();
             },
             openModelPage: openModelPage,
-            autoDownload: autoDownload);
+            autoDownload: autoDownload,
+            openAboutPage: openAboutPage,
+            autoCheckUpdate: autoCheckUpdate);
         // 不设 Owner：MainWindow 隐藏，设为 Owner 会导致对话框不显示或被压在后面。
         // 设置窗口不置顶（Topmost=False），避免按热键测试时挡住截图遮罩；ShowDialog 打开时会自动激活。
         return window;
@@ -694,6 +714,20 @@ public partial class App : System.Windows.Application
                     catch (Exception ex)
                     {
                         System.Windows.MessageBox.Show("打开设置失败：" + ex.Message, "锐截 SharpCapture",
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                });
+                break;
+            case "CheckUpdate":
+                _ = Dispatcher.InvokeAsync(() =>
+                {
+                    try
+                    {
+                        OpenSettings(openAboutPage: true, autoCheckUpdate: true).ShowDialog();
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Windows.MessageBox.Show("打开更新页失败：" + ex.Message, "锐截 SharpCapture",
                             MessageBoxButton.OK, MessageBoxImage.Error);
                     }
                 });

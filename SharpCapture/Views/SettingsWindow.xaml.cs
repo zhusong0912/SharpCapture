@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -28,6 +29,13 @@ public partial class SettingsWindow : Window
     private CancellationTokenSource? _ocrCts;
     private bool _ready; // 控件初始化完成前忽略 ValueChanged（XAML 加载时 Minimum 会强制调整 Value 触发假事件）
 
+    // 关于与更新
+    private UpdateInfo? _latestUpdate;
+    private CancellationTokenSource? _updateCts;
+    private bool _checkingUpdate;
+    private bool _updateCheckedOnce;
+    private bool _downloadingUpdate;
+
     // 热键捕获状态
     private HotkeyConfig? _capturing;
     private HotkeyItem? _capturingItem;
@@ -45,7 +53,13 @@ public partial class SettingsWindow : Window
     /// 构造：config 为内存中的配置引用；onSaved 在保存后调用（App 用它重新注册热键）。
     /// openModelPage=true 时打开即定位到翻译模型页并自动开始下载。
     /// </summary>
-    public SettingsWindow(AppConfig config, Action? onSaved = null, bool openModelPage = false, bool autoDownload = false)
+    public SettingsWindow(
+        AppConfig config,
+        Action? onSaved = null,
+        bool openModelPage = false,
+        bool autoDownload = false,
+        bool openAboutPage = false,
+        bool autoCheckUpdate = false)
     {
         // 字段必须在 InitializeComponent 之前赋值：XAML 加载时 Slider 的 Minimum 会触发 ValueChanged，
         // 处理函数会访问 _config；若此时为 null 会抛 NullReferenceException（窗口直接创建失败）。
@@ -57,12 +71,14 @@ public partial class SettingsWindow : Window
         LoadGeneral();
         LoadHotkeys();
         LoadEngineSettings();
-        SwitchPage(openModelPage ? "model" : "general");
+        InitAboutPage();
+        SwitchPage(openAboutPage ? "about" : openModelPage ? "model" : "general");
         _ready = true;
 
-        if (openModelPage)
+        Loaded += async (_, _) =>
         {
-            Loaded += async (_, _) =>
+            RefreshOcrStatus();
+            if (openModelPage)
             {
                 RefreshModelStatus();
                 RefreshOcrStatus();
@@ -71,12 +87,15 @@ public partial class SettingsWindow : Window
                     TxtDownloadStatus.Text = "准备下载，请稍候…";
                     await AutoDownloadMissingAsync();
                 }
-            };
-        }
-        else
+            }
+            if (openAboutPage && autoCheckUpdate)
+                await CheckForUpdatesAsync();
+        };
+
+        Closed += (_, _) =>
         {
-            Loaded += (_, _) => RefreshOcrStatus();
-        }
+            try { _updateCts?.Cancel(); } catch { /* ignore */ }
+        };
     }
 
     // ==================== 导航 ====================
@@ -101,10 +120,12 @@ public partial class SettingsWindow : Window
         Apply(NavGeneral, pageKey == "general");
         Apply(NavHotkey, pageKey == "hotkey");
         Apply(NavModel, pageKey == "model");
+        Apply(NavAbout, pageKey == "about");
 
         PageGeneral.Visibility = pageKey == "general" ? Visibility.Visible : Visibility.Collapsed;
         PageHotkey.Visibility = pageKey == "hotkey" ? Visibility.Visible : Visibility.Collapsed;
         PageModel.Visibility = pageKey == "model" ? Visibility.Visible : Visibility.Collapsed;
+        PageAbout.Visibility = pageKey == "about" ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void NavGeneral_Click(object sender, RoutedEventArgs e) => SwitchPage("general");
@@ -114,6 +135,13 @@ public partial class SettingsWindow : Window
         SwitchPage("model");
         RefreshModelStatus();
         RefreshOcrStatus();
+    }
+
+    private async void NavAbout_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchPage("about");
+        if (!_updateCheckedOnce && !_checkingUpdate && !_downloadingUpdate)
+            await CheckForUpdatesAsync();
     }
 
     // ==================== 常规页 ====================
@@ -834,6 +862,183 @@ public partial class SettingsWindow : Window
             // 短暂停留让用户看到完成，然后关闭返回翻译流程
             await Task.Delay(800);
             Close();
+        }
+    }
+
+    // ==================== 关于与更新 ====================
+
+    private void InitAboutPage()
+    {
+        TxtNavVersion.Text = $"版本 {AppInfo.VersionText}";
+        TxtAboutVersion.Text = $"版本 {AppInfo.VersionText}";
+        TxtUpdateRepo.Text = $"更新源：{AppInfo.LatestReleaseApiUrl}";
+    }
+
+    private void SetUpdateStatus(string text, Color color)
+    {
+        TxtUpdateStatus.Text = text;
+        TxtUpdateStatus.Foreground = new SolidColorBrush(color);
+    }
+
+    private void BtnOpenRepo_Click(object sender, RoutedEventArgs e) => OpenUrl(AppInfo.RepoUrl);
+    private void BtnOpenReleases_Click(object sender, RoutedEventArgs e) => OpenUrl(AppInfo.ReleasesUrl);
+    private void BtnOpenRelease_Click(object sender, RoutedEventArgs e)
+    {
+        var url = !string.IsNullOrWhiteSpace(_latestUpdate?.ReleaseUrl) ? _latestUpdate!.ReleaseUrl : AppInfo.ReleasesUrl;
+        OpenUrl(url);
+    }
+
+    private void OpenUrl(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(this, "打开链接失败：" + ex.Message, AppInfo.DisplayName,
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void BtnCheckUpdate_Click(object sender, RoutedEventArgs e) => await CheckForUpdatesAsync();
+
+    private async Task CheckForUpdatesAsync()
+    {
+        if (_checkingUpdate || _downloadingUpdate) return;
+        _checkingUpdate = true;
+        _updateCheckedOnce = true;
+        BtnCheckUpdate.IsEnabled = false;
+        UpdateNotesPanel.Visibility = Visibility.Collapsed;
+        UpdateDownloadPanel.Visibility = Visibility.Collapsed;
+        _latestUpdate = null;
+        SetUpdateStatus("正在检查更新…", Color.FromRgb(0x6B, 0x72, 0x7C));
+
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+        try
+        {
+            var result = await UpdateService.CheckForUpdatesAsync(_updateCts.Token);
+            if (!result.Success)
+            {
+                SetUpdateStatus(result.Message, Color.FromRgb(0xC0, 0x50, 0x1A));
+                return;
+            }
+            if (!result.HasUpdate || result.Latest == null)
+            {
+                SetUpdateStatus(result.Message, Color.FromRgb(0x1A, 0x9A, 0x5A));
+                return;
+            }
+
+            _latestUpdate = result.Latest;
+            SetUpdateStatus($"发现新版本 {_latestUpdate.VersionText}（当前 {AppInfo.VersionText}）",
+                Color.FromRgb(0x0A, 0x84, 0xFF));
+
+            TxtUpdateTitle.Text = string.IsNullOrWhiteSpace(_latestUpdate.Title)
+                ? $"新版本 {_latestUpdate.VersionText}"
+                : $"{_latestUpdate.Title}（{_latestUpdate.VersionText}）";
+            var notes = _latestUpdate.ReleaseNotes?.Trim();
+            TxtUpdateNotes.Text = string.IsNullOrWhiteSpace(notes) ? "该版本暂无更新说明。" : notes;
+            BtnInstallUpdate.Visibility = _latestUpdate.HasInstaller ? Visibility.Visible : Visibility.Collapsed;
+            BtnInstallUpdate.IsEnabled = true;
+            if (!_latestUpdate.HasInstaller)
+                SetUpdateStatus($"发现新版本 {_latestUpdate.VersionText}，未找到安装包，请打开发布页面手动下载",
+                    Color.FromRgb(0xC0, 0x50, 0x1A));
+            UpdateNotesPanel.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            _checkingUpdate = false;
+            BtnCheckUpdate.IsEnabled = true;
+        }
+    }
+
+    private void BtnUpdateCancel_Click(object sender, RoutedEventArgs e)
+    {
+        try { _updateCts?.Cancel(); } catch { /* ignore */ }
+    }
+
+    private async void BtnInstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_latestUpdate == null || _downloadingUpdate) return;
+        if (!_latestUpdate.HasInstaller)
+        {
+            BtnOpenRelease_Click(sender, e);
+            return;
+        }
+
+        _downloadingUpdate = true;
+        BtnCheckUpdate.IsEnabled = false;
+        BtnInstallUpdate.IsEnabled = false;
+        BtnOpenRelease.IsEnabled = false;
+        UpdateDownloadPanel.Visibility = Visibility.Visible;
+        BtnUpdateCancel.Visibility = Visibility.Visible;
+        PbUpdate.IsIndeterminate = false;
+        PbUpdate.Value = 0;
+        TxtUpdateProgress.Text = "准备下载…";
+        SetUpdateStatus($"正在下载 {_latestUpdate.VersionText} 安装包…", Color.FromRgb(0x0A, 0x84, 0xFF));
+
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+        var launching = false;
+        try
+        {
+            var progress = new Progress<(int percent, string status)>(p =>
+            {
+                if (p.percent < 0)
+                {
+                    PbUpdate.IsIndeterminate = true;
+                }
+                else
+                {
+                    PbUpdate.IsIndeterminate = false;
+                    PbUpdate.Value = Math.Clamp(p.percent, 0, 100);
+                }
+                TxtUpdateProgress.Text = p.status;
+            });
+
+            var info = _latestUpdate;
+            var installerPath = await UpdateService.DownloadInstallerAsync(info, progress, _updateCts.Token);
+            PbUpdate.IsIndeterminate = false;
+            PbUpdate.Value = 100;
+            TxtUpdateProgress.Text = "下载完成";
+            SetUpdateStatus($"新版本 {info.VersionText} 已下载完成", Color.FromRgb(0x1A, 0x9A, 0x5A));
+
+            var confirm = System.Windows.MessageBox.Show(this,
+                $"新版本 {info.VersionText} 安装包已下载完成。\n\n点击「是」将关闭程序并启动安装，安装完成后会自动重新打开。\n点击「否」暂不安装（安装包已保存在临时目录）。",
+                "安装更新", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes)
+            {
+                TxtUpdateProgress.Text = "安装包已保存：" + installerPath;
+                return;
+            }
+
+            launching = true;
+            UpdateService.RunInstaller(installerPath);
+            System.Windows.Application.Current.Shutdown();
+        }
+        catch (OperationCanceledException)
+        {
+            PbUpdate.IsIndeterminate = false;
+            TxtUpdateProgress.Text = "已取消下载";
+            SetUpdateStatus("已取消下载更新", Color.FromRgb(0x6B, 0x72, 0x7C));
+        }
+        catch (Exception ex)
+        {
+            PbUpdate.IsIndeterminate = false;
+            TxtUpdateProgress.Text = "下载失败：" + ex.Message;
+            SetUpdateStatus("下载更新失败：" + ex.Message, Color.FromRgb(0xC0, 0x50, 0x1A));
+        }
+        finally
+        {
+            _downloadingUpdate = false;
+            if (!launching)
+            {
+                BtnCheckUpdate.IsEnabled = true;
+                BtnInstallUpdate.IsEnabled = true;
+                BtnOpenRelease.IsEnabled = true;
+                BtnUpdateCancel.Visibility = Visibility.Collapsed;
+            }
         }
     }
 

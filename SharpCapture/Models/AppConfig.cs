@@ -1,0 +1,65 @@
+namespace SharpCapture.Models;
+
+/// <summary>
+/// 应用配置（%APPDATA%\SharpCapture\config.json）。
+/// System.Text.Json 按属性名直接序列化/反序列化，属性名保持与旧版本一致以兼容用户已有配置。
+/// </summary>
+public sealed class AppConfig
+{
+    private const uint ModAlt = 0x0001;
+
+    // ===== 常规 =====
+    public bool ShowTrayIcon { get; set; } = true;
+    public bool AutoStart { get; set; }
+    public bool TranslateWindowTopmost { get; set; } = true;
+    public double PinOpacity { get; set; } = 0.9;
+    public double? TranslateWindowLeft { get; set; }
+    public double? TranslateWindowTop { get; set; }
+    public string SourceLanguage { get; set; } = "auto";
+    public string TargetLanguage { get; set; } = "zh-CN";
+    public int SpeechRate { get; set; }
+
+    // ===== 翻译 =====
+    public string TranslateEngine { get; set; } = "QwenGguf";
+    public string OcrLanguage { get; set; } = "ch";
+    public List<HotkeyConfig> Hotkeys { get; set; } = new();
+
+    /// <summary>各翻译引擎开关；没记录过则默认开启（兼容旧配置）</summary>
+    public Dictionary<string, bool> EngineEnabled { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    public OnlineTranslateConfig Online { get; set; } = new();
+    public TranslateConfig Translate { get; set; } = new();
+
+    public bool IsEngineEnabled(string id) =>
+        !EngineEnabled.TryGetValue(id, out var enabled) || enabled;
+
+    /// <summary>默认配置：只绑定 5 个常用热键，其余动作留空由用户在设置里自行绑定</summary>
+    public static AppConfig CreateDefault()
+    {
+        return new AppConfig
+        {
+            Hotkeys = new List<HotkeyConfig>
+            {
+                new("Screenshot",          ModAlt, 0x58, "Alt+X"), // X
+                new("DelayScreenshot",     0,      0,    "未设置"),
+                new("ScreenshotCopy",      0,      0,    "未设置"),
+                new("ScreenshotSave",      0,      0,    "未设置"),
+                new("ScreenshotPin",       0,      0,    "未设置"),
+                new("ScreenshotScroll",    0,      0,    "未设置"),
+                new("SilentOcr",           ModAlt, 0x53, "Alt+S"), // S
+                new("OcrCopy",             0,      0,    "未设置"),
+                new("ScreenshotTranslate", ModAlt, 0x57, "Alt+W"), // W
+                new("ChoiceTranslate",     ModAlt, 0x45, "Alt+E"), // E
+                new("InputTranslate",      ModAlt, 0x51, "Alt+Q")  // Q
+            },
+            EngineEnabled = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Microsoft"] = true,
+                ["Google"] = true,
+                ["OpenAiCompatible"] = true,
+                ["QwenGguf"] = true
+            }
+        };
+    }
+}

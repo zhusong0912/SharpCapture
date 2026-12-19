@@ -188,6 +188,7 @@
                 <StackPanel Grid.Row="1" Margin="4,18,0,10">
                     <TextBlock Text="锐截 SharpCapture" FontSize="15" FontWeight="SemiBold" Foreground="#FF1F2329"/>
                     <TextBlock Text="截屏 · 翻译 · 文字识别" FontSize="11" Foreground="#FF9AA0A8" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="TxtNavVersion" Text="版本 v0.0.0" FontSize="11" Foreground="#FF9AA0A8" Margin="0,2,0,0"/>
                 </StackPanel>
 
                 <!-- 导航 -->
@@ -219,6 +220,17 @@
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                   StrokeThickness="1.4" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                             <TextBlock Text="翻译模型" Margin="10,0,0,0" VerticalAlignment="Center"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </StackPanel>
+                    </Button>
+
+                    <TextBlock Text="其它" FontSize="11" Foreground="#FF9AA0A8" Margin="8,14,0,6"/>
+                    <Button x:Name="NavAbout" Style="{StaticResource NavBtn}" Click="NavAbout_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IcoInfo}" Width="16" Height="16" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.4" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <TextBlock Text="关于与更新" Margin="10,0,0,0" VerticalAlignment="Center"
                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                         </StackPanel>
                     </Button>
@@ -575,6 +587,85 @@
                         </TextBlock>
                     </StackPanel>
                 </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- ==================== 关于与更新页 ==================== -->
+            <ScrollViewer x:Name="PageAbout" Grid.Row="0" Visibility="Collapsed"
+                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="0,0,8,0">
+                    <TextBlock Text="关于与更新" FontSize="20" FontWeight="Bold" Foreground="#FF1F2329"/>
+                    <TextBlock Text="查看当前版本号，或在线检查并安装新版本" FontSize="12" Foreground="#FF9AA0A8" Margin="0,4,0,16"/>
+
+                    <Border Style="{StaticResource Card}" Padding="18,16" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="锐截 SharpCapture" FontSize="18" FontWeight="SemiBold" Foreground="#FF1F2329"/>
+                            <TextBlock x:Name="TxtAboutVersion" Text="版本 v0.0.0" FontSize="14" FontWeight="Medium"
+                                       Foreground="#FF0A84FF" Margin="0,6,0,0"/>
+                            <TextBlock Text="轻量、离线可用的 Windows 截屏 · 滚动长截图 · OCR 文字识别 · 多引擎翻译工具"
+                                       FontSize="12" Foreground="#FF6B727C" TextWrapping="Wrap" Margin="0,8,0,12"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="BtnOpenRepo" Content="GitHub 仓库" Height="32" FontSize="12" Padding="14,0"
+                                        Background="#FFEAF2FF" Foreground="#FF0A6FE8" BorderThickness="0" Cursor="Hand"
+                                        Click="BtnOpenRepo_Click"/>
+                                <Button x:Name="BtnOpenReleases" Content="打开发布页面" Height="32" FontSize="12" Padding="14,0" Margin="8,0,0,0"
+                                        Background="#FFF0F2F5" Foreground="#FF33373D" BorderThickness="0" Cursor="Hand"
+                                        Click="BtnOpenReleases_Click"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Padding="18,16" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="软件更新" FontSize="14" FontWeight="SemiBold" Foreground="#FF1F2329" Margin="0,0,0,10"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="BtnCheckUpdate" Content="检查更新" Height="34" FontSize="13" Padding="16,0"
+                                        Background="#FF0A84FF" Foreground="White" BorderThickness="0" Cursor="Hand"
+                                        Click="BtnCheckUpdate_Click"/>
+                                <TextBlock x:Name="TxtUpdateStatus" Text="点击「检查更新」获取最新版本" FontSize="12"
+                                           Foreground="#FF6B727C" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+
+                            <StackPanel x:Name="UpdateDownloadPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                                <ProgressBar x:Name="PbUpdate" Height="8" Minimum="0" Maximum="100" Value="0"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                    <TextBlock x:Name="TxtUpdateProgress" Text="" FontSize="12" Foreground="#FF6B727C"
+                                               VerticalAlignment="Center"/>
+                                    <Button x:Name="BtnUpdateCancel" Content="取消下载" Height="26" FontSize="12" Padding="10,0" Margin="10,0,0,0"
+                                            Background="#FFF0F2F5" Foreground="#FF33373D" BorderThickness="0" Cursor="Hand"
+                                            Visibility="Collapsed" Click="BtnUpdateCancel_Click"/>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Border x:Name="UpdateNotesPanel" Visibility="Collapsed" Margin="0,14,0,0"
+                                    Background="#FFF7F8FA" BorderBrush="#FFE8EAEE" BorderThickness="1" CornerRadius="8" Padding="12">
+                                <StackPanel>
+                                    <TextBlock x:Name="TxtUpdateTitle" Text="" FontSize="13" FontWeight="SemiBold" Foreground="#FF1F2329"/>
+                                    <TextBox x:Name="TxtUpdateNotes" Text="" IsReadOnly="True" TextWrapping="Wrap"
+                                             AcceptsReturn="True" MaxHeight="170" VerticalScrollBarVisibility="Auto"
+                                             Background="Transparent" BorderThickness="0" FontSize="12" Foreground="#FF555A61"
+                                             Margin="0,8,0,0"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                        <Button x:Name="BtnInstallUpdate" Content="下载并安装" Height="34" FontSize="13" Padding="16,0"
+                                                Background="#FF0A84FF" Foreground="White" BorderThickness="0" Cursor="Hand"
+                                                Click="BtnInstallUpdate_Click"/>
+                                        <Button x:Name="BtnOpenRelease" Content="打开发布页面" Height="34" FontSize="13" Padding="14,0" Margin="10,0,0,0"
+                                                Background="#FFEAF2FF" Foreground="#FF0A6FE8" BorderThickness="0" Cursor="Hand"
+                                                Click="BtnOpenRelease_Click"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Padding="18,14">
+                        <StackPanel>
+                            <TextBlock Text="更新说明" FontSize="13" FontWeight="SemiBold" Foreground="#FF1F2329" Margin="0,0,0,6"/>
+                            <TextBlock FontSize="12" Foreground="#FF9A9EA5" TextWrapping="Wrap" LineHeight="18"
+                                       Text="程序启动后会在后台静默检查 GitHub Releases 最新版本，发现新版本时通过托盘气泡提示；也可在本页手动检查。下载安装包优先直连 GitHub，失败时自动尝试国内镜像。"/>
+                            <TextBlock x:Name="TxtUpdateRepo" FontSize="11" Foreground="#FFB0B5BC" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
 

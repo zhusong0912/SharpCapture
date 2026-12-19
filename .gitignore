@@ -8,7 +8,10 @@ obj/
 *.cache
 
 # ===== 模型文件（体积 1GB+，走 Releases 或首次运行下载，不进仓库） =====
-models/
+# 注意：不要写 models/ 或 /SharpCapture/models/ —— Windows 下大小写不敏感，
+# 会连源码目录 SharpCapture/Models/ 一起忽略。bin/obj 已被整体忽略，模型文件再由下面的扩展名规则兜底。
+/SharpCapture/bin/**/models/
+/SharpCapture/obj/**/models/
 *.gguf
 *.onnx
 
