@@ -1,0 +1,17 @@
+# 统一按文本处理源码与配置，Windows 下检出使用 CRLF 避免脚本/批处理换行问题
+* text=auto
+
+*.cs    text diff=csharp
+*.xaml  text
+*.csproj text
+*.iss   text
+*.md    text
+*.json  text
+
+# 二进制资源
+*.ico   binary
+*.png   binary
+*.jpg   binary
+*.dll   binary
+*.gguf  binary
+*.onnx  binary

@@ -1,0 +1,25 @@
+# ===== 构建输出（不要提交） =====
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.pdb
+*.cache
+
+# ===== 模型文件（体积 1GB+，走 Releases 或首次运行下载，不进仓库） =====
+models/
+*.gguf
+*.onnx
+
+# ===== 安装包产物 =====
+*.exe
+
+# ===== 本地产物 / 临时文件 =====
+*.log
+*.tmp
+Thumbs.db
+Desktop.ini
+
+# ===== 个人工作资料（WorkBuddy 记忆/日志，不公开） =====
+.workbuddy/

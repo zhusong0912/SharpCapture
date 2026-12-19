@@ -1,0 +1,44 @@
+<Window x:Class="SharpCapture.Views.PinWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="贴图" 
+        WindowStyle="None" 
+        Background="#FF141414"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        SnapsToDevicePixels="True"
+        Loaded="Window_Loaded"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown"
+        MouseWheel="Window_MouseWheel"
+        KeyDown="Window_KeyDown"
+        MouseEnter="Window_MouseEnter"
+        MouseLeave="Window_MouseLeave">
+    <Grid>
+        <!-- 图片始终占满客户区（1:1 物理像素显示，不做任何重采样缩放） -->
+        <Border x:Name="ImageBorder" Background="Transparent">
+            <Border.ContextMenu>
+                <ContextMenu x:Name="PinMenu">
+                    <MenuItem Header="复制贴图" Click="CopyButton_Click"/>
+                    <Separator/>
+                    <MenuItem Header="关闭贴图" Click="CloseButton_Click"/>
+                </ContextMenu>
+            </Border.ContextMenu>
+            <Image x:Name="DisplayImage" Stretch="Fill"
+                   RenderOptions.BitmapScalingMode="NearestNeighbor"
+                   SnapsToDevicePixels="True"/>
+        </Border>
+        <!-- 悬停高亮边框：只做视觉叠加，不占布局，不影响图片尺寸 -->
+        <Border x:Name="HighlightBorder" BorderBrush="#FF00B4FF" BorderThickness="1"
+                Visibility="Collapsed" IsHitTestVisible="False"/>
+        <!-- 关闭按钮：常驻显示（悬停加深），保证贴图一定能关掉 -->
+        <Button x:Name="CloseButton" Content="✕"
+                HorizontalAlignment="Right" VerticalAlignment="Top"
+                Width="26" Height="26" Margin="0,4,4,0"
+                Panel.ZIndex="10"
+                Background="#CC1E1E1E" Foreground="White" BorderThickness="0"
+                FontSize="12" FontWeight="Bold" Cursor="Hand"
+                Opacity="0.85" Click="CloseButton_Click"
+                ToolTip="关闭贴图 (Esc)"/>
+    </Grid>
+</Window>

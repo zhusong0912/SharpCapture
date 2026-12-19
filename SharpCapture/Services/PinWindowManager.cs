@@ -1,0 +1,46 @@
+using SharpCapture.Views;
+
+namespace SharpCapture.Services;
+
+/// <summary>
+/// 贴图窗管理器：统一持有所有贴图窗，并响应全局 Ctrl 状态切换穿透/交互。
+/// 因为贴图窗穿透时收不到键盘事件，Ctrl 状态必须由全局钩子捕获后转发。
+/// </summary>
+public sealed class PinWindowManager
+{
+    private readonly List<PinWindow> _windows = new();
+    private bool _ctrlHeld;
+
+    /// <summary>当前贴图数量</summary>
+    public int Count => _windows.Count;
+
+    /// <summary>新建贴图窗并显示</summary>
+    public PinWindow Create(System.Drawing.Bitmap bitmap, double opacity)
+    {
+        var win = new PinWindow(bitmap, opacity);
+        _windows.Add(win);
+        win.Closed += (_, _) => _windows.Remove(win);
+        win.Show();
+        return win;
+    }
+
+    /// <summary>关闭所有贴图窗</summary>
+    public void CloseAll()
+    {
+        foreach (var win in _windows.ToList())
+        {
+            win.Close();
+        }
+        _windows.Clear();
+    }
+
+    /// <summary>
+    /// 由全局键盘钩子调用：Ctrl 按下/松开。
+    /// 贴图窗现在默认直接可交互（无需按住 Ctrl 即可拖动/关闭），这里不再随 Ctrl 切换穿透状态。
+    /// </summary>
+    public void OnCtrlStateChanged(bool pressed)
+    {
+        if (_ctrlHeld == pressed) return;
+        _ctrlHeld = pressed;
+    }
+}

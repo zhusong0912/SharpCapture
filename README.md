@@ -1,0 +1,134 @@
+<div align="center">
+  <img src="SharpCapture/Assets/icon_src/app_icon_master.png" width="110" alt="锐截 SharpCapture" />
+
+  # 锐截 SharpCapture
+
+  **轻量、离线可用的 Windows 截屏 · 滚动长截图 · OCR 文字识别 · 多引擎翻译工具**
+
+  Windows 10 / 11 (x64) · C# · WPF · .NET 8
+</div>
+
+---
+
+## 项目简介
+
+锐截（SharpCapture）是一款面向 Windows 的桌面效率工具，把日常最常用的几种屏幕操作整合在一个常驻托盘的小程序里：
+
+- 框选截图、标注、贴图钉屏、**滚动长截图**
+- 截屏 OCR 文字识别（本地 PP-OCRv5 模型，离线可用）
+- **截屏翻译 / 划词翻译 / 输入翻译**：本地 Qwen2.5-1.5B 离线翻译 + 微软、谷歌、OpenAI 兼容接口在线翻译，多引擎并行、卡片展示
+- 译文与原文 **朗读**（Windows 内置语音）
+- 全局热键、开机自启、系统托盘、TTime 风格设置页
+
+> 定位：一款中文优先、开箱即用的截屏翻译工具。全程无需注册账号，离线也能完成截屏、OCR 与本地翻译。
+
+## 功能特性
+
+| 模块 | 说明 |
+| --- | --- |
+| 截图与标注 | 全局热键框选截图，支持矩形/箭头/画笔/文字/马赛克等标注，可复制、保存、贴图 |
+| 贴图钉屏 | 截图后钉在桌面，支持滚轮缩放、透明度、拖动、关闭 |
+| 滚动长截图 | 框选区域后**手动滚动**（鼠标滚轮 / 方向键），程序自动拼接；左键结束，避免滚过头 |
+| OCR 文字识别 | 基于 RapidOcrNet 与 PP-OCRv5 模型，本地离线识别；`Alt+S` 静默识别直接复制 |
+| 本地翻译 | 内置 Qwen2.5-1.5B-Instruct（GGUF，Q4_K_M），CPU 推理，完全离线，首次使用时自动下载模型 |
+| 在线翻译 | 微软翻译、谷歌翻译（免密钥）以及任意 OpenAI 兼容接口（可填智谱等，需在设置里配置地址与密钥） |
+| 多引擎卡片 | 启用的引擎并行翻译，每个引擎独立卡片显示状态、耗时、译文，可单独朗读 / 复制 |
+| 语言选择 | 源语言（自动识别或指定）与目标语言共 10 种，支持一键互换，并可在设置页设默认值 |
+| 朗读 | 原文与译文均可朗读，按语言自动匹配 Windows 语音，可调语速 |
+| 系统集成 | 全局热键（可自定义）、开机自启、托盘最小化、设置页即时生效 |
+
+## 系统要求
+
+- **系统**：Windows 10 / 11 x64
+- **运行时**：.NET 8 Desktop Runtime（x64），即 `Microsoft.WindowsDesktop.App 8.0`
+- **可选**：Inno Setup 6.5+（仅打安装包时需要）
+
+## 快速开始
+
+### 直接使用
+
+前往 Releases 页面下载 `SharpCapture-setup-x.y.z.exe` 安装即可。首次安装后 OCR 模型随安装包附带，本地翻译模型会在首次翻译时引导下载。
+
+### 从源码构建
+
+```bash
+git clone <本仓库地址>
+cd <仓库目录>
+dotnet build SharpCapture/SharpCapture.csproj -c Release
+```
+
+构建产物位于 `SharpCapture/bin/Release/net8.0-windows/`（或 Debug 配置下的同名目录）。运行 `SharpCapture.exe` 即可。
+
+> 说明：程序为框架依赖（`SelfContained=false`），并把 `RuntimeIdentifier` 固定为 `win-x64`，只复制 Windows 原生依赖，产物体积约几十 MB。
+
+### 打安装包
+
+用 Inno Setup 6 打开 `SharpCapture/SharpCapture.iss`，按 `F9` 编译，安装包输出到仓库上一级目录。
+
+## 使用说明
+
+### 默认热键
+
+| 功能 | 默认热键 | 备注 |
+| --- | --- | --- |
+| 截图 | `Alt+X` | 框选后进入标注 / 贴图 / 长截图页面 |
+| 截屏翻译 | `Alt+W` | 框选区域 → OCR → 翻译，直接出译文 |
+| 划词翻译 | `Alt+E` | 翻译当前选中的文字 |
+| 输入翻译 | `Alt+Q` | 弹出输入框，输入文字后翻译 |
+| 静默 OCR | `Alt+S` | 框选识别文字并直接复制结果 |
+
+在 **设置 → 热键** 中还可以为「延时 3 秒截图、截图后直接复制、截图后直接保存、截图后直接贴图、框选后直接滚动长截图、文字识别后复制」等动作绑定自己的热键。
+
+### 翻译与朗读
+
+- 翻译窗口顶部为原文区（可修改，改完点「翻译」或按 `Enter` 重译）；原文卡片右下角有「朗读」按钮。
+- 原文下方是语言选择栏：`源语言 ⇄ 目标语言`，可选择「自动识别」或指定具体语言。
+- 每张引擎卡片显示引擎名称、状态、耗时，以及「朗读」「复制」按钮；底部可「复制全部」。
+- **设置 → 翻译模型**：每个引擎都有独立开关，未启用的引擎不参与翻译；右侧区域配置当前选中引擎的参数。
+- **设置 → 常规**：可设置默认源语言 / 目标语言、朗读语速、开机自启、贴图透明度、翻译窗口默认置顶等。
+
+### 模型说明
+
+| 模型 | 用途 | 获取方式 |
+| --- | --- | --- |
+| PP-OCRv5（`models/v5`） | 文字检测、方向分类、识别 | 随安装包分发（约 30MB）；缺失时程序会引导从 hf-mirror / ModelScope 下载 |
+| Qwen2.5-1.5B-Instruct GGUF | 本地离线翻译 | 不随仓库与安装包分发（约 1.1GB）；首次翻译时自动下载到程序目录 `models/`，也可在设置中导入本地模型文件 |
+
+## 项目结构
+
+```
+截屏软件/
+├── SharpCapture/                  # 主程序（WPF，net8.0-windows）
+│   ├── App.xaml / App.xaml.cs      # 启动、托盘、热键分发、各窗口调度
+│   ├── MainWindow.xaml             # 主窗口
+│   ├── Models/                     # AppConfig、语言目录、热键/翻译配置
+│   ├── Services/                   # 截图、滚动拼接、OCR、朗读、热键、配置、自启等
+│   │   ├── Translation/            # 翻译工作流与各翻译引擎（本地 Qwen / 微软 / 谷歌 / OpenAI 兼容）
+│   │   └── ...
+│   ├── Views/                      # 截图遮罩、翻译窗、设置窗、下载窗、贴图窗等
+│   ├── Assets/                     # 应用图标与图标源文件
+│   ├── Installer/Languages/        # Inno Setup 简体中文语言包
+│   └── SharpCapture.iss            # 安装包脚本
+├── 开发问题记录.md                  # 开发过程踩坑记录（根因 → 修复 → 预防）
+├── LICENSE
+└── README.md
+```
+
+## 已知限制
+
+- 仅支持 Windows 10/11 x64。
+- 在线翻译（微软 / 谷歌）依赖外网，网络环境受限时会显示失败原因，可在设置中改用本地引擎或自定义 OpenAI 兼容接口。
+- 滚动长截图要求滚动过程中内容连续可见，滚动过快或存在遮挡、吸顶元素时可能匹配失败。
+- 划词翻译通过读取剪贴板获取选中文字，首次使用会短暂占用剪贴板。
+- 本地翻译模型约 1.1GB，使用 CPU 推理，翻译速度取决于机器性能。
+
+## 第三方组件与致谢
+
+- [RapidOcrNet](https://github.com/RapidAI/RapidOcrNet) — OCR 推理（PP-OCRv5 模型）
+- [LLamaSharp](https://github.com/SciSharp/LLamaSharp) — 本地 GGUF 模型推理
+- [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct) — 本地离线翻译模型（Apache-2.0）
+- [Inno Setup](https://jrsoftware.org/isinfo.php) 及其简体中文语言包
+
+## 开源许可
+
+本项目基于 [MIT License](LICENSE) 开源。欢迎 Issue 与 Pull Request。

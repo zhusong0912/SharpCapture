@@ -1,0 +1,45 @@
+<Window x:Class="SharpCapture.Views.ModelDownloadWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="下载翻译模型"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Width="440" Height="230"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen">
+
+    <Border CornerRadius="12" Background="White" BorderBrush="#FFCCCCCC" BorderThickness="1">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.3" Color="#FF000000"/>
+        </Border.Effect>
+
+        <Grid Margin="24">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Text="首次使用需要下载本地翻译模型" FontSize="15" FontWeight="Medium" Foreground="#FF222222"/>
+            <TextBlock Grid.Row="1" Text="Qwen2.5-1.5B GGUF · 约 1.1 GB · 下载后可永久离线使用"
+                       FontSize="12" Foreground="#FF777777" Margin="0,10,0,0" TextWrapping="Wrap"/>
+
+            <TextBlock Grid.Row="2" x:Name="StatusText" Text="准备下载…" FontSize="12" Foreground="#FF444444" Margin="0,20,0,6"/>
+            <ProgressBar Grid.Row="3" x:Name="ProgressBar" Height="8" Minimum="0" Maximum="100" Value="0"
+                         Foreground="#FF0A84FF" Background="#FFEEEEEE"/>
+
+            <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+                <Button x:Name="CancelButton" Content="取消" Width="70" Height="30" FontSize="12"
+                        Click="CancelButton_Click" Background="#FFF0F0F0" BorderThickness="0" Margin="0,0,8,0" Cursor="Hand"/>
+                <Button x:Name="StartButton" Content="开始下载" Width="100" Height="30" FontSize="12"
+                        Click="StartButton_Click" Background="#FF0A84FF" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

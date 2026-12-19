@@ -1,0 +1,737 @@
+﻿using System.Linq;
+using System.Windows;
+using SharpCapture.Models;
+using SharpCapture.Services;
+using SharpCapture.Services.Translation;
+using SharpCapture.Views;
+
+namespace SharpCapture;
+
+/// <summary>
+/// 应用入口与协调中心。
+/// 职责：DPI 感知、单实例、服务初始化、热键分发、全局 Ctrl 转发、托盘菜单、翻译编排。
+/// </summary>
+public partial class App : System.Windows.Application
+{
+    private static Mutex? _singleInstanceMutex;
+
+    private HotkeyService? _hotkeyService;
+    private GlobalKeyboardHook? _keyboardHook;
+    private PinWindowManager? _pinManager;
+    private TrayService? _tray;
+    private AppConfig? _config;
+    private CaptureOverlayWindow? _overlay;
+
+    // 阶段 02：翻译编排与浮窗管理
+    private TranslateWorkflow? _workflow;
+    private readonly List<TranslateWindow> _translateWindows = new();
+    private bool _isTakingSelection; // 划词取词进行中，防止热键重入
+
+    // 滚动长截图
+    private CancellationTokenSource? _scrollCts;
+    private bool _scrollCapturing;
+
+    // 延时截图倒计时
+    private CancellationTokenSource? _countdownCts;
+    private CountdownWindow? _countdownWindow;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        // 1. DPI 感知必须在创建任何窗口前设置
+        Win32Api.SetProcessDpiAwarenessContext(Win32Api.DpiAwarenessPerMonitorV2);
+
+        // 2. 单实例检查
+        _singleInstanceMutex = new Mutex(true, "SharpCapture_SingleInstance", out var createdNew);
+        if (!createdNew)
+        {
+            System.Windows.MessageBox.Show("锐截已在运行", "锐截 SharpCapture", MessageBoxButton.OK, MessageBoxImage.Information);
+            Shutdown();
+            return;
+        }
+
+        base.OnStartup(e);
+
+        // 全局异常兜底：任何未处理异常都不允许让进程静默退出。
+        // 程序退出的唯一入口是托盘右键菜单「退出」。
+        DispatcherUnhandledException += (_, args) =>
+        {
+            args.Handled = true;
+            LogCrash("DispatcherUnhandledException", args.Exception);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            args.SetObserved();
+            LogCrash("UnobservedTaskException", args.Exception);
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex) LogCrash("UnhandledException", ex);
+        };
+
+        // 3. 加载配置
+        _config = ConfigService.Load();
+        AppState.Config = _config;
+
+        // 4. 初始化贴图管理器
+        _pinManager = new PinWindowManager();
+
+        // 5. 全局键盘钩子：Ctrl 状态转发给贴图管理器
+        _keyboardHook = new GlobalKeyboardHook();
+        _keyboardHook.KeyEvent += OnGlobalKeyEvent;
+        _keyboardHook.Install();
+
+        // 6. 全局热键
+        _hotkeyService = new HotkeyService();
+        _hotkeyService.Initialize(OnHotkeyTriggered, OnHotkeyConflict);
+        _hotkeyService.RegisterAll(_config.Hotkeys);
+
+        // 7. 托盘
+        if (_config.ShowTrayIcon)
+        {
+            _tray = new TrayService();
+            _tray.MenuClicked += OnTrayMenuClicked;
+        }
+
+        // 8. 主窗口隐藏启动（常驻托盘）
+        var main = new MainWindow();
+        MainWindow = main;
+        main.Hide();
+    }
+
+    /// <summary>全局按键：Ctrl 转发给贴图管理器；滚动长截图进行中 Esc 取消</summary>
+    private void OnGlobalKeyEvent(int vk, bool pressed)
+    {
+        if (vk is GlobalKeyboardHook.VK_CONTROL or GlobalKeyboardHook.VK_LCONTROL or GlobalKeyboardHook.VK_RCONTROL)
+        {
+            _pinManager?.OnCtrlStateChanged(pressed);
+            return;
+        }
+
+        if (pressed && vk == 0x1B) // VK_ESCAPE
+        {
+            if (_scrollCts != null)
+            {
+                try { _scrollCts.Cancel(); } catch { /* ignore */ }
+            }
+            if (_countdownCts != null)
+            {
+                try { _countdownCts.Cancel(); } catch { /* ignore */ }
+            }
+        }
+    }
+
+    /// <summary>热键触发分发</summary>
+    private void OnHotkeyTriggered(HotkeyConfig config)
+    {
+        switch (config.Action)
+        {
+            case "Screenshot":
+                StartCapture();
+                break;
+            case "DelayScreenshot":
+                _ = DelayScreenshotAsync();
+                break;
+            case "ScreenshotCopy":
+                StartCapture("Copy");
+                break;
+            case "ScreenshotSave":
+                StartCapture("Save");
+                break;
+            case "ScreenshotPin":
+                StartCapture("Pin");
+                break;
+            case "ScreenshotScroll":
+                StartCapture("Scroll");
+                break;
+            case "ScreenshotTranslate":
+                StartCapture("Translate");
+                break;
+            case "ChoiceTranslate":
+                _ = Dispatcher.InvokeAsync(DoSelectionTranslate);
+                break;
+            case "InputTranslate":
+                _ = Dispatcher.InvokeAsync(DoInputTranslate);
+                break;
+            case "SilentOcr":
+                StartCapture("Ocr"); // 框选后直接 OCR 出结果，不进标注工具栏
+                break;
+            case "OcrCopy":
+                StartCapture("OcrCopy"); // 框选后直接 OCR 并把文字复制到剪贴板
+                break;
+        }
+    }
+
+    /// <summary>延时截图：先显示 3 秒倒计时，结束后再进入框选（Esc 取消）</summary>
+    private async Task DelayScreenshotAsync()
+    {
+        if (_overlay != null || _countdownWindow != null) return;
+
+        var cts = new CancellationTokenSource();
+        _countdownCts = cts;
+        var win = new CountdownWindow();
+        _countdownWindow = win;
+        try
+        {
+            win.ShowCentered();
+            for (var i = 3; i >= 1; i--)
+            {
+                win.SetSeconds(i);
+                await Task.Delay(1000, cts.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            try { win.Close(); } catch { /* ignore */ }
+            if (ReferenceEquals(_countdownWindow, win)) _countdownWindow = null;
+            if (ReferenceEquals(_countdownCts, cts)) _countdownCts = null;
+            cts.Dispose();
+        }
+
+        StartCapture();
+    }
+
+    /// <summary>
+    /// 启动截图：显示遮罩。
+    /// directAction 为空：框选后进入选区调整/标注工具栏；
+    /// "Translate"：框选完直接 OCR → 翻译；"Ocr"：框选完直接 OCR 出结果（静默 OCR）。
+    /// </summary>
+    internal void StartCapture(string? directAction = null)
+    {
+        if (_overlay != null) return; // 已在截图中，防止重复触发
+
+        // 关键：遮罩显示前抓整屏图。遮罩自身带 #80000000 暗化层，等 Window_Loaded 再抓
+        // 会把暗化层一起截进去，导致贴图/翻译/复制/保存的图整体发灰变暗。
+        System.Drawing.Bitmap? preCaptured = null;
+        try
+        {
+            var vb = System.Windows.Forms.SystemInformation.VirtualScreen;
+            preCaptured = ScreenCaptureService.CaptureRegion(vb.X, vb.Y, vb.Width, vb.Height);
+        }
+        catch
+        {
+            preCaptured?.Dispose();
+            preCaptured = null;
+        }
+
+        _overlay = new CaptureOverlayWindow
+        {
+            DirectActionOnSelect = directAction,
+            InitialForegroundWindow = Win32Api.GetForegroundWindow(), // 必须在遮罩抢焦点之前记录
+            PreCapturedBitmap = preCaptured
+        };
+        _overlay.ActionRequested += OnCaptureAction;
+        _overlay.ScrollCaptureRequested += OnScrollCaptureRequested;
+        _overlay.Cancelled += (_, _) => { _overlay = null; };
+        _overlay.Closed += (_, _) => { _overlay = null; };
+        _overlay.Show();
+        _overlay.Activate();
+    }
+
+    /// <summary>
+    /// 滚动长截图（手动滚动模式）：隐藏遮罩 → 用户用滚轮自己滚动、后台持续拼接 → 点击左键结束并弹出长图预览窗。
+    /// 按 Esc（全局键盘钩子）则取消并丢弃本次采集。
+    /// </summary>
+    private async void OnScrollCaptureRequested(object? sender, ScrollCaptureRequestEventArgs req)
+    {
+        if (sender is not CaptureOverlayWindow overlay || _scrollCapturing) return;
+        _scrollCapturing = true;
+
+        var region = req.PhysicalRegion;
+        var target = ResolveScrollTarget(req.InitialForeground, region);
+        ScrollCaptureHud? hud = null;
+        var cts = new CancellationTokenSource();
+        _scrollCts = cts;
+        var control = new ScrollCaptureControl();
+        var mouseHook = new GlobalMouseHook();
+        mouseHook.LeftButtonDown += () => control.RequestFinish();
+
+        try
+        {
+            overlay.Hide();
+            await Task.Delay(140); // 等遮罩真正从屏幕消失/系统重绘
+
+            hud = new ScrollCaptureHud();
+            hud.ShowAwayFrom(region);
+
+            mouseHook.Install(); // 左键结束采集（该次点击会被吞掉，不误触被截窗口）
+
+            var progress = new Progress<ScrollCaptureProgress>(p => hud?.SetStatus(p.Message));
+            var result = await ScrollCaptureService.CaptureAsync(region, target, cts.Token, control, progress);
+
+            try { hud?.Close(); } catch { /* ignore */ }
+            try { overlay.CloseExternal(); } catch { /* ignore */ }
+            _overlay = null;
+
+            var preview = new LongScreenshotPreviewWindow(result.Image, result.Frames, result.Message);
+            preview.Show();
+            preview.Activate();
+        }
+        catch (OperationCanceledException)
+        {
+            try { hud?.Close(); } catch { /* ignore */ }
+            try { overlay.CloseExternal(); } catch { /* ignore */ }
+            _overlay = null;
+        }
+        catch (Exception ex)
+        {
+            try { hud?.Close(); } catch { /* ignore */ }
+            try { overlay.CloseExternal(); } catch { /* ignore */ }
+            _overlay = null;
+            System.Windows.MessageBox.Show("滚动长截图失败：" + ex.Message, "锐截 SharpCapture",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            mouseHook.Dispose();
+            if (ReferenceEquals(_scrollCts, cts)) _scrollCts = null;
+            cts.Dispose();
+            _scrollCapturing = false;
+        }
+    }
+
+    /// <summary>滚动目标窗口：优先选区中心命中的顶层窗口，取不到再用热键前的前台窗口</summary>
+    private static IntPtr ResolveScrollTarget(IntPtr initialForeground, System.Drawing.Rectangle region)
+    {
+        var cx = region.X + region.Width / 2;
+        var cy = region.Y + region.Height / 2;
+        if (WindowDetector.TryGetWindowHandleAt(cx, cy, out var hwnd) && hwnd != IntPtr.Zero)
+            return hwnd;
+        return initialForeground;
+    }
+
+    /// <summary>工具栏操作分发：贴图/翻译/复制/保存</summary>
+    private void OnCaptureAction(object? sender, CaptureActionEventArgs args)
+    {
+        switch (args.Action)
+        {
+            case "Pin":
+                _pinManager?.Create(args.Image, _config?.PinOpacity ?? 0.9);
+                break;
+            case "Translate":
+                // 截图翻译：OCR → 翻译 → 浮窗（后台执行）
+                var bitmap = args.Image;
+                _ = Dispatcher.InvokeAsync(async () => await RunImageTranslateAsync(bitmap));
+                break;
+            case "Ocr":
+                // 文字识别：只做 OCR，不翻译，结果显示在识别结果窗
+                var ocrBitmap = args.Image;
+                _ = Dispatcher.InvokeAsync(async () => await RunImageOcrAsync(ocrBitmap));
+                break;
+            case "OcrCopy":
+                // 文字识别后复制：识别完把文字写入剪贴板，同时弹出结果窗方便查看/修改
+                var ocrCopyBitmap = args.Image;
+                _ = Dispatcher.InvokeAsync(async () => await RunImageOcrAsync(ocrCopyBitmap, copyToClipboard: true));
+                break;
+            default:
+                args.Image.Dispose();
+                break;
+        }
+        _overlay = null;
+    }
+
+    // ==================== 翻译主流程 ====================
+
+    /// <summary>截图翻译：先确保模型就绪，再异步 OCR+翻译，结果显示在浮窗</summary>
+    private async Task RunImageTranslateAsync(System.Drawing.Bitmap bitmap)
+    {
+        // 关键：先检查模型，通过后才建翻译窗。否则 Topmost 翻译窗会挡住设置窗。
+        if (!await EnsureModelReadyAsync())
+        {
+            bitmap.Dispose();
+            return;
+        }
+
+        var window = CreateTranslateWindow();
+        window.SetStatus("准备中…");
+
+        try
+        {
+            var progress = new Progress<string>(s => window.SetStatus(s));
+            var itemProgress = new Progress<EngineTranslationItem>(item => window.UpdateCard(item));
+            var sourceProgress = new Progress<string>(s => window.SetSourceTextOnly(s));
+            var workflow = GetWorkflow();
+            window.PrepareCards(TranslateWorkflow.GetEngineInfos());
+            var result = await workflow.TranslateImageAllEnginesAsync(bitmap,
+                _config?.SourceLanguage ?? "auto", _config?.TargetLanguage ?? "zh-CN",
+                itemProgress, progress, sourceProgress);
+
+            if (result.NoTextFound)
+                window.SetStatus("未识别到文字");
+            else
+                window.SetStatus("翻译完成");
+
+            if (!workflow.HasChineseModel)
+                window.SetStatus("提示：当前为英文识别器，识别中文需下载中文模型");
+        }
+        catch (OperationCanceledException)
+        {
+            window.SetStatus("已取消");
+            bitmap.Dispose();
+        }
+        catch (Exception ex)
+        {
+            window.SetError(ex.Message);
+            bitmap.Dispose();
+        }
+    }
+
+    /// <summary>文字识别：只做 OCR（不翻译），识别结果弹在文字识别结果窗；copyToClipboard=true 时识别完自动复制到剪贴板</summary>
+    private async Task RunImageOcrAsync(System.Drawing.Bitmap bitmap, bool copyToClipboard = false)
+    {
+        try
+        {
+            // 未安装中文 OCR 模型：提示并打开设置模型页（不强制下载，用户点「下载中文 OCR 模型」即可）
+            if (!new OcrModelDownloadService().IsReady())
+            {
+                System.Windows.MessageBox.Show(
+                    "还没有安装中文 OCR 识别模型（约 16MB）。\n\n请在接下来的「设置 → 翻译模型」页点击「下载中文 OCR 模型」，下载完成后关闭设置即可继续识别。",
+                    "文字识别", MessageBoxButton.OK, MessageBoxImage.Information);
+                var settings = OpenSettings(openModelPage: true);
+                settings.ShowDialog();
+                if (settings.ModelChanged) InvalidateWorkflow();
+                if (!new OcrModelDownloadService().IsReady())
+                {
+                    bitmap.Dispose();
+                    return;
+                }
+            }
+
+            var window = new OcrResultWindow();
+            window.Show();
+            window.Activate();
+
+            try
+            {
+                window.SetStatus("正在识别图中文字…");
+                var workflow = GetWorkflow();
+                var result = await workflow.RecognizeImageAsync(bitmap);
+                if (string.IsNullOrWhiteSpace(result.Text))
+                {
+                    window.SetStatus("未识别到文字");
+                    window.SetText(string.Empty);
+                    window.SetHint("试试框选更清晰、对比度更高的文字区域");
+                }
+                else
+                {
+                    window.SetText(result.Text);
+                    if (copyToClipboard)
+                    {
+                        try
+                        {
+                            System.Windows.Clipboard.SetText(result.Text);
+                            window.SetStatus(result.HasChineseModel
+                                ? $"识别完成 · {result.Text.Length} 字 · 已复制到剪贴板"
+                                : "识别完成（当前为英文识别器）· 已复制到剪贴板");
+                        }
+                        catch (Exception copyEx)
+                        {
+                            window.SetStatus(result.HasChineseModel
+                                ? $"识别完成 · {result.Text.Length} 字"
+                                : "识别完成（当前为英文识别器）");
+                            window.SetHint("复制到剪贴板失败：" + copyEx.Message);
+                        }
+                    }
+                    else
+                    {
+                        window.SetStatus(result.HasChineseModel
+                            ? $"识别完成 · {result.Text.Length} 字"
+                            : "识别完成（当前为英文识别器）");
+                    }
+                    if (!result.HasChineseModel)
+                        window.SetHint("仅英文识别器，识别中文请在设置下载中文 OCR 模型");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                window.SetStatus("已取消");
+            }
+            catch (Exception ex)
+            {
+                window.SetStatus("识别失败");
+                window.SetText("识别失败：" + ex.Message);
+                window.SetHint("可关闭窗口后重试");
+            }
+        }
+        finally
+        {
+            bitmap.Dispose();
+        }
+    }
+
+    /// <summary>创建翻译浮窗：单窗口策略，先关闭已有浮窗，避免多开堆积</summary>
+    private TranslateWindow CreateTranslateWindow()
+    {
+        foreach (var old in _translateWindows.ToArray())
+        {
+            try { old.Close(); } catch { /* ignore */ }
+        }
+        _translateWindows.Clear();
+
+        var config = _config ?? AppConfig.CreateDefault();
+        var window = new TranslateWindow(config);
+        _translateWindows.Add(window);
+        window.Closed += (_, _) => _translateWindows.Remove(window);
+        // 用户在翻译窗里手动修改原文后，点「翻译」或按 Enter 重新翻译
+        window.RetranslateRequested += text =>
+            _ = Dispatcher.InvokeAsync(async () => await RetranslateInWindowAsync(window, text));
+        window.Show();
+        window.Activate();
+        return window;
+    }
+
+    /// <summary>用翻译窗当前（可能已手动修改的）原文重新翻译，结果回填到同一窗口</summary>
+    private async Task RetranslateInWindowAsync(TranslateWindow window, string text)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                window.SetHint("请先输入要翻译的原文");
+                return;
+            }
+            if (!await EnsureModelReadyAsync(needOcr: false))
+            {
+                window.SetHint("翻译模型未就绪，无法翻译");
+                return;
+            }
+
+            window.SetTranslating();
+            var progress = new Progress<string>(s => window.SetStatus(s));
+            var itemProgress = new Progress<EngineTranslationItem>(item => window.UpdateCard(item));
+            var workflow = GetWorkflow();
+            window.PrepareCards(TranslateWorkflow.GetEngineInfos());
+            await workflow.TranslateTextAllEnginesAsync(text,
+                window.SourceLanguageCode, window.TargetLanguageCode, itemProgress, progress);
+            window.SetStatus("翻译完成");
+        }
+        catch (Exception ex)
+        {
+            window.SetError(ex.Message);
+        }
+    }
+
+    /// <summary>划词翻译：取选中文本 → 翻译 → 浮窗</summary>
+    private async Task DoSelectionTranslate()
+    {
+        if (_isTakingSelection) return;
+        _isTakingSelection = true;
+
+        try
+        {
+            // 热键触发后，先让出焦点给原应用，再模拟 Ctrl+C 取词
+            await Task.Delay(150);
+            var selected = SelectionTextService.GetSelectedText();
+            if (string.IsNullOrWhiteSpace(selected))
+            {
+                System.Windows.MessageBox.Show("没有取到选中文本。请先用鼠标选中文字，再按 Alt+E。",
+                    "划词翻译", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            await RunTextTranslateAsync(selected);
+        }
+        finally
+        {
+            _isTakingSelection = false;
+        }
+    }
+
+    /// <summary>输入翻译：弹输入框 → 翻译 → 浮窗（简化版：用 InputDialog）</summary>
+    private async Task DoInputTranslate()
+    {
+        var dialog = new Views.InputTextWindow();
+        if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.InputText)) return;
+        await RunTextTranslateAsync(dialog.InputText);
+    }
+
+    /// <summary>纯文本翻译公共流程</summary>
+    private async Task RunTextTranslateAsync(string text)
+    {
+        // 关键：先检查模型，通过后才建翻译窗，避免 Topmost 翻译窗挡住设置窗
+        // 纯文本翻译不需要 OCR 模型
+        if (!await EnsureModelReadyAsync(needOcr: false)) return;
+
+        var window = CreateTranslateWindow();
+        window.SetStatus("准备中…");
+
+        try
+        {
+            var progress = new Progress<string>(s => window.SetStatus(s));
+            var itemProgress = new Progress<EngineTranslationItem>(item => window.UpdateCard(item));
+            var workflow = GetWorkflow();
+            window.PrepareCards(TranslateWorkflow.GetEngineInfos());
+            window.SetSourceTextOnly(text); // 原文已知，先显示再翻译
+            await workflow.TranslateTextAllEnginesAsync(text,
+                _config?.SourceLanguage ?? "auto", _config?.TargetLanguage ?? "zh-CN",
+                itemProgress, progress);
+            window.SetStatus("翻译完成");
+        }
+        catch (Exception ex)
+        {
+            window.SetError(ex.Message);
+        }
+    }
+
+    private TranslateWorkflow GetWorkflow()
+    {
+        return _workflow ??= new TranslateWorkflow(_config?.OcrLanguage ?? "ch");
+    }
+
+    /// <summary>
+    /// 首次翻译前检查所需模型。多引擎模式下：
+    /// - 只要有一个引擎就绪即可翻译（在线引擎免模型；OpenAI 兼容需填 Key）；
+    /// - 截图翻译额外需要本地 OCR 模型（读图），纯文本翻译不需要。
+    /// 若截图翻译缺 OCR 模型，打开设置模型页自动下载；翻译引擎全未就绪时给出明确提示。
+    /// </summary>
+    private Task<bool> EnsureModelReadyAsync(bool needOcr = true)
+    {
+        // 截图翻译必须先有 OCR 模型才能读图；缺则打开设置下载
+        if (needOcr && !new OcrModelDownloadService().IsReady())
+        {
+            try
+            {
+                var window = OpenSettings(openModelPage: true, autoDownload: true);
+                window.ShowDialog();
+                if (window.ModelChanged) InvalidateWorkflow();
+                if (!new OcrModelDownloadService().IsReady())
+                {
+                    System.Windows.MessageBox.Show(
+                        "还没有安装中文 OCR 识别模型，无法识别截图中的文字。\n\n请在「设置 → 翻译引擎」页下载中文 OCR 模型后再试。",
+                        "锐截 SharpCapture", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return Task.FromResult(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Windows.MessageBox.Show("打开设置失败：" + ex.Message, "锐截 SharpCapture",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return Task.FromResult(false);
+            }
+        }
+
+        // 至少一个翻译引擎就绪即可（在线免模型；OpenAI 兼容需配置）
+        var anyReady = TranslateWorkflow.GetEngineInfos().Any(e => e.IsReady);
+        if (!anyReady)
+        {
+            System.Windows.MessageBox.Show(
+                "当前没有可用的翻译引擎。\n\n请在「设置 → 翻译引擎」页下载本地模型，或填写在线接口配置。",
+                "锐截 SharpCapture", MessageBoxButton.OK, MessageBoxImage.Information);
+            return Task.FromResult(false);
+        }
+        return Task.FromResult(true);
+    }
+
+    /// <summary>释放当前翻译流程（含 OCR 与翻译引擎），下次翻译会按最新模型重新加载</summary>
+    private void InvalidateWorkflow()
+    {
+        if (_workflow == null) return;
+        var old = _workflow;
+        _workflow = null;
+        _ = old.DisposeAsync();
+    }
+
+    /// <summary>打开设置窗口。onSaved 回调在用户保存时重新注册热键，即时生效。</summary>
+    private SettingsWindow OpenSettings(bool openModelPage = false, bool autoDownload = false)
+    {
+        SettingsWindow? window = null;
+        window = new SettingsWindow(
+            _config ?? AppConfig.CreateDefault(),
+            onSaved: () =>
+            {
+                // 保存即时生效：热键重注册
+                if (_config != null && _hotkeyService != null)
+                    _hotkeyService.ReRegisterAll(_config.Hotkeys);
+
+                // 切换/替换过模型：释放旧引擎，下次翻译用新模型重新加载
+                if (window?.ModelChanged == true)
+                    InvalidateWorkflow();
+            },
+            openModelPage: openModelPage,
+            autoDownload: autoDownload);
+        // 不设 Owner：MainWindow 隐藏，设为 Owner 会导致对话框不显示或被压在后面。
+        // 设置窗口不置顶（Topmost=False），避免按热键测试时挡住截图遮罩；ShowDialog 打开时会自动激活。
+        return window;
+    }
+
+    private void OnHotkeyConflict(string message)
+    {
+        System.Windows.MessageBox.Show(message, "热键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    private void OnTrayMenuClicked(string action)
+    {
+        switch (action)
+        {
+            case "Screenshot":
+                StartCapture();
+                break;
+            case "ScreenshotTranslate":
+                StartCapture("Translate");
+                break;
+            case "ScreenshotOcr":
+                StartCapture("Ocr");
+                break;
+            case "ChoiceTranslate":
+                _ = Dispatcher.InvokeAsync(DoSelectionTranslate);
+                break;
+            case "InputTranslate":
+                _ = Dispatcher.InvokeAsync(DoInputTranslate);
+                break;
+            case "ShowMain":
+                MainWindow?.Show();
+                break;
+            case "Settings":
+                _ = Dispatcher.InvokeAsync(() =>
+                {
+                    try
+                    {
+                        OpenSettings().ShowDialog();
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Windows.MessageBox.Show("打开设置失败：" + ex.Message, "锐截 SharpCapture",
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                });
+                break;
+            case "Exit":
+                Shutdown();
+                break;
+        }
+    }
+
+    /// <summary>把未处理异常写入日志（%APPDATA%\SharpCapture\error.log），便于事后排查</summary>
+    private static void LogCrash(string source, Exception ex)
+    {
+        try
+        {
+            var dir = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SharpCapture");
+            System.IO.Directory.CreateDirectory(dir);
+            var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {source}: {ex}\n\n";
+            System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "error.log"), line);
+        }
+        catch { /* 日志失败不能再抛异常 */ }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        // 注意：OnExit 不能声明为 async void 再 await —— 方法在 await 处返回后进程就结束了，
+        // 后续清理可能发生在 CLR 关闭阶段引发异常。这里同步清理，重活异步释放即可。
+        try { _hotkeyService?.Dispose(); } catch { }
+        try { _keyboardHook?.Dispose(); } catch { }
+        try { _tray?.Dispose(); } catch { }
+        try { _pinManager?.CloseAll(); } catch { }
+        if (_workflow != null)
+        {
+            try { _ = _workflow.DisposeAsync(); } catch { }
+        }
+        try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
+        try { _singleInstanceMutex?.Dispose(); } catch { }
+        base.OnExit(e);
+    }
+}

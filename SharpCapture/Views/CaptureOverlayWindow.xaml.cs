@@ -1,0 +1,1397 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using SharpCapture.Services;
+using Button = System.Windows.Controls.Button;
+using Canvas = System.Windows.Controls.Canvas;
+using Cursors = System.Windows.Input.Cursors;
+using WinMessageBox = System.Windows.MessageBox;
+using WinButton = System.Windows.MessageBoxButton;
+using WinImage = System.Windows.MessageBoxImage;
+
+namespace SharpCapture.Views;
+
+/// <summary>
+/// 全屏截图遮罩窗，三阶段交互（参考 SnowShot / Snipaste 的主流截图体验）：
+/// 1) Selecting：框选区域，带十字准线、放大镜（坐标+色值）、悬停窗口高亮（单击选整窗）；
+///    释放鼠标或单击窗口后进入 Adjust。
+/// 2) Adjust：选区可拖动移动、8 个控制点缩放；工具栏已出现，点选工具即进入标注；
+///    Enter/双击确认复制，Esc/右键取消，再次在选区外拖动可重新框选。
+/// 3) Editing：选区图定格，支持矩形/椭圆/直线/箭头/画笔/高亮/文字/序号/马赛克/模糊 + 撤销/重做。
+/// 坐标换算：DIP 与物理像素按整屏比例映射，规避多显示器 DPI 误差。
+/// </summary>
+public partial class CaptureOverlayWindow : Window
+{
+    /// <summary>操作请求：贴图 / 翻译（Copy、Save、Cancel 在窗口内处理）</summary>
+    public event EventHandler<CaptureActionEventArgs>? ActionRequested;
+    public event EventHandler? Cancelled;
+
+    /// <summary>滚动长截图请求：App 负责隐藏遮罩、等待用户手动滚动拼接并弹出预览</summary>
+    public event EventHandler<ScrollCaptureRequestEventArgs>? ScrollCaptureRequested;
+
+    /// <summary>打开遮罩前的前台窗口句柄（滚动长截图时作为目标窗口兜底）</summary>
+    public IntPtr InitialForegroundWindow { get; set; }
+
+    /// <summary>
+    /// 显示遮罩之前预先抓好的整屏位图（App 传入，所有权移交遮罩，Finish 时释放）。
+    /// 必须在遮罩显示前抓屏：遮罩自身带 #80000000 半透明暗化层，若等 Loaded 再抓，
+    /// 会把暗化层一起截进去，导致贴图/翻译/保存出来的图整体发灰变暗。
+    /// </summary>
+    public System.Drawing.Bitmap? PreCapturedBitmap { get; set; }
+
+    /// <summary>
+    /// 框选完成后直接执行的动作（"Translate" 截屏翻译 / "Ocr" 静默文字识别）；
+    /// 为空或 null：普通截图——框选后进入选区调整/标注。
+    /// </summary>
+    public string? DirectActionOnSelect { get; set; }
+
+    private enum Stage { Selecting, Adjust, Editing }
+
+    private enum DragMode
+    {
+        None, NewSelect, Move,
+        ResizeN, ResizeS, ResizeE, ResizeW,
+        ResizeNE, ResizeNW, ResizeSE, ResizeSW
+    }
+
+    private Stage _stage = Stage.Selecting;
+
+    private System.Drawing.Bitmap? _fullScreenBitmap;
+    private BitmapSource? _backgroundSource;
+    private System.Drawing.Rectangle _physicalBounds;
+    private System.Windows.Point _startDip;
+    private System.Windows.Point _endDip;
+    private bool _isSelecting;
+
+    // 选区（调整/标注阶段的当前选区，DIP 坐标；物理坐标由比例换算）
+    private System.Windows.Point _selTopLeftDip;
+    private double _selWidthDip;
+    private double _selHeightDip;
+
+    // 调整拖拽状态
+    private DragMode _dragMode = DragMode.None;
+    private System.Windows.Point _dragStartDip;
+    private double _origLeft, _origTop, _origW, _origH;
+
+    // 悬停窗口（物理像素）
+    private System.Drawing.Rectangle? _hoverWindowPhys;
+    private int _hoverQueryX = int.MinValue;
+    private int _hoverQueryY = int.MinValue;
+
+    // 放大镜
+    private ImageBrush? _magnifierBrush;
+    private const double MagnifierImageWidth = 130;
+    private const double MagnifierImageHeight = 110;
+    private const double MagnifierZoom = 6;
+    private const double MagnifierBoxWidth = 140;
+    private const double MagnifierBoxHeight = 158;
+
+    // 编辑阶段状态
+    private System.Drawing.Bitmap? _workBitmap;
+    private readonly List<AnnotationAction> _actions = new();
+    private readonly List<AnnotationAction> _redoActions = new();
+    private AnnotationAction? _preview;
+    private AnnotationTool _currentTool = AnnotationTool.Rect;
+    private System.Drawing.Color _currentColor = System.Drawing.Color.FromArgb(255, 242, 45, 45);
+    private int _thickness = 3;
+    private int _numberSeed;
+    private bool _drawing;
+    private System.Windows.Point _textTargetDip;
+
+    private Button? _currentToolButton;
+    private Button? _currentColorButton;
+    private Button? _currentThicknessButton;
+
+    private static readonly string[] ToolTags =
+    {
+        "Rect", "Ellipse", "Line", "Arrow", "Freehand", "Text", "Number", "Mosaic", "Highlight"
+    };
+
+    private const double MinSelectionDip = 12;
+
+    public CaptureOverlayWindow()
+    {
+        InitializeComponent();
+        // 关闭整窗 IME：避免中文输入法把 L / 1-9 / Ctrl+Z 等快捷键当作拼音输入吞掉；
+        // 文字标注输入框单独开启 IME，保证能输入中文。
+        InputMethod.SetIsInputMethodEnabled(this, false);
+        InputMethod.SetIsInputMethodEnabled(TextInputBox, true);
+    }
+
+    // ==================== 阶段一：加载与框选 ====================
+
+    private void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        var vb = System.Windows.Forms.SystemInformation.VirtualScreen;
+        _physicalBounds = new System.Drawing.Rectangle(vb.X, vb.Y, vb.Width, vb.Height);
+
+        var source = PresentationSource.FromVisual(this);
+        if (source?.CompositionTarget != null)
+        {
+            var toDip = source.CompositionTarget.TransformFromDevice;
+            var topLeft = toDip.Transform(new System.Windows.Point(vb.X, vb.Y));
+            var bottomRight = toDip.Transform(new System.Windows.Point(vb.X + vb.Width, vb.Y + vb.Height));
+            Left = topLeft.X;
+            Top = topLeft.Y;
+            Width = bottomRight.X - topLeft.X;
+            Height = bottomRight.Y - topLeft.Y;
+        }
+        else
+        {
+            Left = vb.X;
+            Top = vb.Y;
+            Width = vb.Width;
+            Height = vb.Height;
+        }
+
+        // 优先使用显示遮罩前抓好的整屏图（避免把遮罩的暗化层截进去）
+        _fullScreenBitmap = PreCapturedBitmap ?? ScreenCaptureService.CaptureRegion(vb.X, vb.Y, vb.Width, vb.Height);
+        PreCapturedBitmap = null;
+        _backgroundSource = ScreenCaptureService.ToBitmapSource(_fullScreenBitmap);
+        BackgroundImage.Source = _backgroundSource;
+        BackgroundImage.Width = Width;
+        BackgroundImage.Height = Height;
+
+        // 初始没有选区：四块暗化矩形覆盖整屏
+        UpdateLayout();
+        UpdateDimHole(0, 0, 0, 0);
+
+        _magnifierBrush = new ImageBrush(_backgroundSource)
+        {
+            Stretch = Stretch.Fill,
+            ViewboxUnits = BrushMappingMode.RelativeToBoundingBox
+        };
+        MagnifierImage.Fill = _magnifierBrush;
+
+        Activate();
+        Focus();
+    }
+
+    private void StartSelectionDrag(System.Windows.Point p)
+    {
+        _stage = Stage.Selecting;
+        _dragMode = DragMode.None;
+        _actions.Clear();
+        _redoActions.Clear();
+        _preview = null;
+        _drawing = false;
+        _isSelecting = true;
+        _startDip = p;
+        _endDip = p;
+
+        ToolBar.Visibility = Visibility.Collapsed;
+        SetHandlesVisible(false);
+        EditImage.Visibility = Visibility.Collapsed;
+        EditBorder.Visibility = Visibility.Collapsed;
+        WindowHighlight.Visibility = Visibility.Collapsed;
+        // 注意：这里不能清掉 _hoverWindowPhys / 缓存坐标——单击选窗依赖按下时命中的窗口，
+        // 清掉会导致鼠标没移动的单击取不到悬停窗口而被当成取消。
+
+        SelectionRectangle.Visibility = Visibility.Visible;
+        SizeTip.Visibility = Visibility.Visible;
+        SetSelectionVisual(p.X, p.Y, 0, 0);
+        UpdateMagnifier(p);
+        UpdateCrosshair(p);
+        Cursor = Cursors.Cross;
+        CaptureMouse();
+    }
+
+    // ==================== 鼠标事件入口 ====================
+
+    private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (IsAncestor(ToolBar, e.OriginalSource as DependencyObject)) return;
+        if (IsAncestor(TextInputBox, e.OriginalSource as DependencyObject)) return;
+
+        if (_stage == Stage.Editing)
+        {
+            HandleEditMouseDown(e);
+            return;
+        }
+
+        var p = e.GetPosition(this);
+
+        if (_stage == Stage.Adjust)
+        {
+            // 双击选区内：确认并复制（等价 Enter）
+            if (e.ClickCount == 2 && InsideSelection(p))
+            {
+                CopyToClipboardAndFinish();
+                return;
+            }
+            var mode = HitTestHandle(p);
+            if (mode != DragMode.None)
+            {
+                BeginAdjustDrag(mode, p);
+                return;
+            }
+            if (InsideSelection(p))
+            {
+                BeginAdjustDrag(DragMode.Move, p);
+                return;
+            }
+            // 选区外拖动：重新框选
+            StartSelectionDrag(p);
+            return;
+        }
+
+        // Selecting：记录按下的位置，同时刷新悬停窗口（鼠标没动直接点击也能命中窗口）
+        UpdateWindowHover(p);
+        StartSelectionDrag(p);
+    }
+
+    private void Window_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_stage == Stage.Selecting || _stage == Stage.Adjust)
+        {
+            e.Handled = true;
+            OnCancelled();
+        }
+    }
+
+    private void Window_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        var p = e.GetPosition(this);
+
+        if (_stage == Stage.Editing)
+        {
+            HandleEditMouseMove(e);
+            return;
+        }
+
+        if (_stage == Stage.Adjust)
+        {
+            HandleAdjustMouseMove(p);
+            return;
+        }
+
+        // Selecting
+        if (_isSelecting)
+        {
+            _endDip = p;
+            var left = Math.Min(_startDip.X, p.X);
+            var top = Math.Min(_startDip.Y, p.Y);
+            SetSelectionVisual(left, top, Math.Abs(p.X - _startDip.X), Math.Abs(p.Y - _startDip.Y));
+            UpdateMagnifier(p);
+            UpdateCrosshair(p);
+            return;
+        }
+
+        UpdateCrosshair(p);
+        UpdateMagnifier(p);
+        UpdateWindowHover(p);
+    }
+
+    private void Window_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_stage == Stage.Editing)
+        {
+            HandleEditMouseUp(e);
+            return;
+        }
+
+        var p = e.GetPosition(this);
+
+        if (_stage == Stage.Adjust)
+        {
+            if (_dragMode != DragMode.None)
+            {
+                _dragMode = DragMode.None;
+                ReleaseMouseCapture();
+                UpdateHandles();
+                PositionToolbar();
+                UpdateAdjustCursor(p);
+            }
+            return;
+        }
+
+        if (!_isSelecting) return;
+        _isSelecting = false;
+        ReleaseMouseCapture();
+        _endDip = p;
+
+        var left = Math.Min(_startDip.X, _endDip.X);
+        var top = Math.Min(_startDip.Y, _endDip.Y);
+        var w = Math.Abs(_endDip.X - _startDip.X);
+        var h = Math.Abs(_endDip.Y - _startDip.Y);
+
+        // 几乎没拖动 → 视为单击：若点中窗口则选中整窗，否则取消
+        if (w < 3 || h < 3)
+        {
+            UpdateWindowHover(p);
+            if (_hoverWindowPhys is System.Drawing.Rectangle hw)
+            {
+                EnterAdjustFromPhysical(hw);
+                return;
+            }
+            OnCancelled();
+            return;
+        }
+
+        var phys = DipRectToPhysical(left, top, w, h);
+        if (phys.Width < 2 || phys.Height < 2)
+        {
+            OnCancelled();
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(DirectActionOnSelect))
+        {
+            EnterDirectAction(phys, DirectActionOnSelect);
+            return;
+        }
+        EnterAdjustFromPhysical(phys);
+    }
+
+    /// <summary>
+    /// 热键直通动作：框选完成即裁剪并执行，不进入标注工具栏。
+    /// Translate=截屏翻译；Ocr=文字识别；OcrCopy=文字识别后复制；Pin=贴图；
+    /// Copy=复制到剪贴板；Save=保存为文件；Scroll=直接进入滚动长截图。
+    /// </summary>
+    private void EnterDirectAction(System.Drawing.Rectangle phys, string action)
+    {
+        if (action == "Scroll")
+        {
+            // 先按选区进入调整态（建立选区物理范围与 UI），再立即触发滚动长截图流程
+            EnterAdjustFromPhysical(phys);
+            RequestScrollCapture();
+            return;
+        }
+
+        var crop = new System.Drawing.Rectangle(phys.X - _physicalBounds.X, phys.Y - _physicalBounds.Y, phys.Width, phys.Height);
+        _workBitmap = _fullScreenBitmap!.Clone(crop, _fullScreenBitmap.PixelFormat);
+
+        switch (action)
+        {
+            case "Copy":
+                CopyToClipboardAndFinish();
+                return;
+            case "Save":
+                SaveResult();
+                if (IsVisible) Finish(); // 取消保存对话框时直接关闭遮罩，不留空选区
+                return;
+            default:
+                var result = BuildResult();
+                ActionRequested?.Invoke(this, new CaptureActionEventArgs(action, result));
+                Finish();
+                return;
+        }
+    }
+
+    // ==================== 阶段二：选区调整 ====================
+
+    private void EnterAdjustFromPhysical(System.Drawing.Rectangle phys)
+    {
+        var tl = PhysicalToDip(phys.Left, phys.Top);
+        var br = PhysicalToDip(phys.Right, phys.Bottom);
+        EnterAdjust(tl.X, tl.Y, br.X - tl.X, br.Y - tl.Y);
+    }
+
+    private void EnterAdjust(double left, double top, double width, double height)
+    {
+        // 钳制到整屏范围内，最小 12 DIP；对齐整数 DIP，保证选区底图 1:1 显示不产生亚像素模糊
+        left = Math.Round(Math.Clamp(left, 0, Math.Max(0, ActualWidth - MinSelectionDip)));
+        top = Math.Round(Math.Clamp(top, 0, Math.Max(0, ActualHeight - MinSelectionDip)));
+        width = Math.Clamp(Math.Round(width), MinSelectionDip, ActualWidth - left);
+        height = Math.Clamp(Math.Round(height), MinSelectionDip, ActualHeight - top);
+
+        _selTopLeftDip = new System.Windows.Point(left, top);
+        _selWidthDip = width;
+        _selHeightDip = height;
+
+        _stage = Stage.Adjust;
+        _dragMode = DragMode.None;
+        _isSelecting = false;
+        _actions.Clear();
+        _redoActions.Clear();
+        _preview = null;
+        _numberSeed = 0;
+        _workBitmap?.Dispose();
+        _workBitmap = null;
+
+        _hoverWindowPhys = null;
+        WindowHighlight.Visibility = Visibility.Collapsed;
+        HideCrosshair();
+        HideMagnifier();
+
+        SelectionRectangle.Visibility = Visibility.Visible;
+        SizeTip.Visibility = Visibility.Visible;
+        EditImage.Visibility = Visibility.Collapsed;
+        EditBorder.Visibility = Visibility.Collapsed;
+        TextInputBox.Visibility = Visibility.Collapsed;
+
+        SetSelectionVisual(left, top, width, height);
+        SetHandlesVisible(true);
+        UpdateHandles();
+
+        // 清掉工具高亮：此时尚未选定标注工具
+        if (_currentToolButton != null)
+        {
+            _currentToolButton.Background = System.Windows.Media.Brushes.Transparent;
+            _currentToolButton = null;
+        }
+
+        ToolBar.Visibility = Visibility.Visible;
+        PositionToolbar();
+        Cursor = Cursors.SizeAll;
+    }
+
+    private void BeginAdjustDrag(DragMode mode, System.Windows.Point p)
+    {
+        _dragMode = mode;
+        _dragStartDip = p;
+        _origLeft = _selTopLeftDip.X;
+        _origTop = _selTopLeftDip.Y;
+        _origW = _selWidthDip;
+        _origH = _selHeightDip;
+        Cursor = CursorForMode(mode);
+        CaptureMouse();
+    }
+
+    private void HandleAdjustMouseMove(System.Windows.Point p)
+    {
+        if (_dragMode == DragMode.None)
+        {
+            UpdateAdjustCursor(p);
+            return;
+        }
+
+        var dx = p.X - _dragStartDip.X;
+        var dy = p.Y - _dragStartDip.Y;
+        double left = _origLeft, top = _origTop, right = _origLeft + _origW, bottom = _origTop + _origH;
+        const double min = MinSelectionDip;
+
+        switch (_dragMode)
+        {
+            case DragMode.Move:
+                var nl = Math.Clamp(_origLeft + dx, 0, Math.Max(0, ActualWidth - _origW));
+                var nt = Math.Clamp(_origTop + dy, 0, Math.Max(0, ActualHeight - _origH));
+                left = nl; top = nt; right = nl + _origW; bottom = nt + _origH;
+                break;
+            case DragMode.ResizeN:
+                top = Math.Clamp(_origTop + dy, 0, bottom - min);
+                break;
+            case DragMode.ResizeS:
+                bottom = Math.Clamp(_origTop + _origH + dy, top + min, ActualHeight);
+                break;
+            case DragMode.ResizeW:
+                left = Math.Clamp(_origLeft + dx, 0, right - min);
+                break;
+            case DragMode.ResizeE:
+                right = Math.Clamp(_origLeft + _origW + dx, left + min, ActualWidth);
+                break;
+            case DragMode.ResizeNW:
+                left = Math.Clamp(_origLeft + dx, 0, right - min);
+                top = Math.Clamp(_origTop + dy, 0, bottom - min);
+                break;
+            case DragMode.ResizeNE:
+                right = Math.Clamp(_origLeft + _origW + dx, left + min, ActualWidth);
+                top = Math.Clamp(_origTop + dy, 0, bottom - min);
+                break;
+            case DragMode.ResizeSW:
+                left = Math.Clamp(_origLeft + dx, 0, right - min);
+                bottom = Math.Clamp(_origTop + _origH + dy, top + min, ActualHeight);
+                break;
+            case DragMode.ResizeSE:
+                right = Math.Clamp(_origLeft + _origW + dx, left + min, ActualWidth);
+                bottom = Math.Clamp(_origTop + _origH + dy, top + min, ActualHeight);
+                break;
+        }
+
+        // 对齐整数 DIP（100% 缩放时 1 DIP = 1 物理像素）：避免选区/底图落在半像素上被重采样发糊
+        left = Math.Round(left);
+        top = Math.Round(top);
+        right = Math.Round(right);
+        bottom = Math.Round(bottom);
+
+        _selTopLeftDip = new System.Windows.Point(left, top);
+        _selWidthDip = Math.Max(min, right - left);
+        _selHeightDip = Math.Max(min, bottom - top);
+        SetSelectionVisual(left, top, _selWidthDip, _selHeightDip);
+        UpdateHandles();
+    }
+
+    private void UpdateAdjustCursor(System.Windows.Point p)
+    {
+        if (_stage != Stage.Adjust) return;
+        var mode = HitTestHandle(p);
+        if (mode == DragMode.None && InsideSelection(p)) mode = DragMode.Move;
+        Cursor = CursorForMode(mode);
+    }
+
+    private static System.Windows.Input.Cursor CursorForMode(DragMode mode) => mode switch
+    {
+        DragMode.Move => Cursors.SizeAll,
+        DragMode.ResizeN or DragMode.ResizeS => Cursors.SizeNS,
+        DragMode.ResizeE or DragMode.ResizeW => Cursors.SizeWE,
+        DragMode.ResizeNE or DragMode.ResizeSW => Cursors.SizeNESW,
+        DragMode.ResizeNW or DragMode.ResizeSE => Cursors.SizeNWSE,
+        _ => Cursors.Cross
+    };
+
+    private bool InsideSelection(System.Windows.Point p) =>
+        p.X >= _selTopLeftDip.X && p.X <= _selTopLeftDip.X + _selWidthDip &&
+        p.Y >= _selTopLeftDip.Y && p.Y <= _selTopLeftDip.Y + _selHeightDip;
+
+    private DragMode HitTestHandle(System.Windows.Point p)
+    {
+        const double tol = 8;
+        var l = _selTopLeftDip.X;
+        var t = _selTopLeftDip.Y;
+        var r = l + _selWidthDip;
+        var b = t + _selHeightDip;
+
+        var nearL = Math.Abs(p.X - l) <= tol;
+        var nearR = Math.Abs(p.X - r) <= tol;
+        var nearT = Math.Abs(p.Y - t) <= tol;
+        var nearB = Math.Abs(p.Y - b) <= tol;
+        var inX = p.X >= l - tol && p.X <= r + tol;
+        var inY = p.Y >= t - tol && p.Y <= b + tol;
+
+        if (nearL && nearT) return DragMode.ResizeNW;
+        if (nearR && nearT) return DragMode.ResizeNE;
+        if (nearL && nearB) return DragMode.ResizeSW;
+        if (nearR && nearB) return DragMode.ResizeSE;
+        if (nearT && inX) return DragMode.ResizeN;
+        if (nearB && inX) return DragMode.ResizeS;
+        if (nearL && inY) return DragMode.ResizeW;
+        if (nearR && inY) return DragMode.ResizeE;
+        return DragMode.None;
+    }
+
+    private void SetHandlesVisible(bool visible)
+    {
+        var v = visible ? Visibility.Visible : Visibility.Collapsed;
+        HandleNW.Visibility = v;
+        HandleN.Visibility = v;
+        HandleNE.Visibility = v;
+        HandleW.Visibility = v;
+        HandleE.Visibility = v;
+        HandleSW.Visibility = v;
+        HandleS.Visibility = v;
+        HandleSE.Visibility = v;
+    }
+
+    private void UpdateHandles()
+    {
+        if (_stage != Stage.Adjust) return;
+        var l = _selTopLeftDip.X;
+        var t = _selTopLeftDip.Y;
+        var r = l + _selWidthDip;
+        var b = t + _selHeightDip;
+        var cx = (l + r) / 2;
+        var cy = (t + b) / 2;
+
+        PositionHandle(HandleNW, l, t);
+        PositionHandle(HandleN, cx, t);
+        PositionHandle(HandleNE, r, t);
+        PositionHandle(HandleW, l, cy);
+        PositionHandle(HandleE, r, cy);
+        PositionHandle(HandleSW, l, b);
+        PositionHandle(HandleS, cx, b);
+        PositionHandle(HandleSE, r, b);
+    }
+
+    private static void PositionHandle(System.Windows.Shapes.Rectangle handle, double centerX, double centerY)
+    {
+        const double size = 8;
+        Canvas.SetLeft(handle, centerX - size / 2);
+        Canvas.SetTop(handle, centerY - size / 2);
+    }
+
+    // ==================== 坐标换算与选区可视化 ====================
+
+    /// <summary>DIP 选区 → 物理像素矩形（整屏坐标系，含多屏负坐标）</summary>
+    private System.Drawing.Rectangle DipRectToPhysical(double left, double top, double width, double height)
+    {
+        if (ActualWidth <= 0 || ActualHeight <= 0 || _physicalBounds.Width <= 0 || _physicalBounds.Height <= 0)
+            return System.Drawing.Rectangle.Empty;
+
+        var bounds = _physicalBounds;
+        var x = bounds.X + (int)Math.Round(left / ActualWidth * bounds.Width);
+        var y = bounds.Y + (int)Math.Round(top / ActualHeight * bounds.Height);
+        var r = bounds.X + (int)Math.Round((left + width) / ActualWidth * bounds.Width);
+        var b = bounds.Y + (int)Math.Round((top + height) / ActualHeight * bounds.Height);
+
+        x = Math.Clamp(x, bounds.Left, bounds.Right);
+        y = Math.Clamp(y, bounds.Top, bounds.Bottom);
+        r = Math.Clamp(r, x, bounds.Right);
+        b = Math.Clamp(b, y, bounds.Bottom);
+        return System.Drawing.Rectangle.FromLTRB(x, y, r, b);
+    }
+
+    private System.Drawing.Rectangle GetSelectionPhysicalRect() =>
+        DipRectToPhysical(_selTopLeftDip.X, _selTopLeftDip.Y, _selWidthDip, _selHeightDip);
+
+    private System.Drawing.Point DipToPhysicalPoint(System.Windows.Point dip)
+    {
+        if (ActualWidth <= 0 || ActualHeight <= 0 || _physicalBounds.Width <= 0 || _physicalBounds.Height <= 0)
+            return new System.Drawing.Point(_physicalBounds.X, _physicalBounds.Y);
+        var x = _physicalBounds.X + (int)Math.Round(dip.X / ActualWidth * _physicalBounds.Width);
+        var y = _physicalBounds.Y + (int)Math.Round(dip.Y / ActualHeight * _physicalBounds.Height);
+        return new System.Drawing.Point(x, y);
+    }
+
+    private System.Windows.Point PhysicalToDip(int px, int py)
+    {
+        if (ActualWidth <= 0 || ActualHeight <= 0 || _physicalBounds.Width <= 0 || _physicalBounds.Height <= 0)
+            return new System.Windows.Point(0, 0);
+        return new System.Windows.Point(
+            (px - _physicalBounds.X) * ActualWidth / _physicalBounds.Width,
+            (py - _physicalBounds.Y) * ActualHeight / _physicalBounds.Height);
+    }
+
+    /// <summary>
+    /// 按 DIP 矩形刷新选区框、选区外暗化「洞口」与尺寸提示。
+    /// 选区里不填任何图像画刷（ImageBrush 相对 Viewbox 会触发重采样、画面发糊），
+    /// 而是由四块暗化矩形围出洞口，直接露出底下 1:1 显示的底图原图。
+    /// 所有坐标对齐到整数 DIP，避免亚像素偏移导致底图/编辑图被插值。
+    /// </summary>
+    private void SetSelectionVisual(double left, double top, double width, double height)
+    {
+        left = Math.Round(left);
+        top = Math.Round(top);
+        width = Math.Max(0, Math.Round(width));
+        height = Math.Max(0, Math.Round(height));
+
+        SelectionRectangle.Margin = new Thickness(left, top, 0, 0);
+        SelectionRectangle.Width = width;
+        SelectionRectangle.Height = height;
+
+        UpdateDimHole(left, top, width, height);
+
+        SizeTip.Margin = new Thickness(left, Math.Max(0, top - 26), 0, 0);
+        var phys = DipRectToPhysical(left, top, width, height);
+        SizeTipText.Text = $"{phys.Width} × {phys.Height}";
+    }
+
+    /// <summary>更新「选区外暗化」四块矩形，使选区区域成为透明洞口，露出下方原图</summary>
+    private void UpdateDimHole(double left, double top, double width, double height)
+    {
+        var aw = ActualWidth > 0 ? ActualWidth : Width;
+        var ah = ActualHeight > 0 ? ActualHeight : Height;
+        if (aw <= 0 || ah <= 0) return;
+
+        var l = Math.Clamp(Math.Round(left), 0, aw);
+        var t = Math.Clamp(Math.Round(top), 0, ah);
+        var r = Math.Clamp(Math.Round(left + width), l, aw);
+        var b = Math.Clamp(Math.Round(top + height), t, ah);
+
+        SetRectBounds(DimTop, 0, 0, aw, t);
+        SetRectBounds(DimBottom, 0, b, aw, ah - b);
+        SetRectBounds(DimLeft, 0, t, l, b - t);
+        SetRectBounds(DimRight, r, t, aw - r, b - t);
+    }
+
+    private static void SetRectBounds(FrameworkElement rect, double left, double top, double width, double height)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            rect.Visibility = Visibility.Collapsed;
+            return;
+        }
+        rect.Visibility = Visibility.Visible;
+        rect.Margin = new Thickness(left, top, 0, 0);
+        rect.Width = width;
+        rect.Height = height;
+    }
+
+    // ==================== 十字准线 / 放大镜 / 窗口悬停 ====================
+
+    private void UpdateCrosshair(System.Windows.Point p)
+    {
+        if (ActualWidth <= 0 || ActualHeight <= 0) return;
+        CrossH.X1 = 0;
+        CrossH.X2 = ActualWidth;
+        CrossH.Y1 = CrossH.Y2 = p.Y;
+        CrossV.Y1 = 0;
+        CrossV.Y2 = ActualHeight;
+        CrossV.X1 = CrossV.X2 = p.X;
+        CrossH.Visibility = Visibility.Visible;
+        CrossV.Visibility = Visibility.Visible;
+    }
+
+    private void HideCrosshair()
+    {
+        CrossH.Visibility = Visibility.Collapsed;
+        CrossV.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateMagnifier(System.Windows.Point p)
+    {
+        if (_fullScreenBitmap == null || _magnifierBrush == null || ActualWidth <= 0 || ActualHeight <= 0)
+            return;
+
+        Magnifier.Visibility = Visibility.Visible;
+
+        // 以光标为中心取一小块区域，放大到 130x110 显示
+        var halfW = MagnifierImageWidth / (2 * MagnifierZoom) / ActualWidth;
+        var halfH = MagnifierImageHeight / (2 * MagnifierZoom) / ActualHeight;
+        var cx = p.X / ActualWidth;
+        var cy = p.Y / ActualHeight;
+        var vbLeft = Math.Max(0, Math.Min(1 - halfW * 2, cx - halfW));
+        var vbTop = Math.Max(0, Math.Min(1 - halfH * 2, cy - halfH));
+        _magnifierBrush.Viewbox = new Rect(vbLeft, vbTop, Math.Max(0.0001, halfW * 2), Math.Max(0.0001, halfH * 2));
+
+        var phys = DipToPhysicalPoint(p);
+        var bx = Math.Clamp(phys.X - _physicalBounds.X, 0, _fullScreenBitmap.Width - 1);
+        var by = Math.Clamp(phys.Y - _physicalBounds.Y, 0, _fullScreenBitmap.Height - 1);
+        var c = _fullScreenBitmap.GetPixel(bx, by);
+        MagnifierInfo.Text = $"{phys.X},{phys.Y}  #{c.R:X2}{c.G:X2}{c.B:X2}";
+
+        var lx = p.X + 18;
+        var ly = p.Y + 18;
+        if (lx + MagnifierBoxWidth > ActualWidth) lx = p.X - MagnifierBoxWidth - 12;
+        if (ly + MagnifierBoxHeight > ActualHeight) ly = p.Y - MagnifierBoxHeight - 12;
+        Canvas.SetLeft(Magnifier, Math.Max(0, lx));
+        Canvas.SetTop(Magnifier, Math.Max(0, ly));
+    }
+
+    private void HideMagnifier()
+    {
+        Magnifier.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateWindowHover(System.Windows.Point dip)
+    {
+        if (_stage != Stage.Selecting || _physicalBounds.Width <= 0 || ActualWidth <= 0) return;
+        var phys = DipToPhysicalPoint(dip);
+        if (Math.Abs(phys.X - _hoverQueryX) < 2 && Math.Abs(phys.Y - _hoverQueryY) < 2)
+        {
+            ApplyHoverVisual();
+            return;
+        }
+        _hoverQueryX = phys.X;
+        _hoverQueryY = phys.Y;
+        _hoverWindowPhys = WindowDetector.TryGetWindowAt(phys.X, phys.Y, out var r) ? r : null;
+        ApplyHoverVisual();
+    }
+
+    private void ApplyHoverVisual()
+    {
+        if (_stage != Stage.Selecting || _hoverWindowPhys is not System.Drawing.Rectangle r)
+        {
+            WindowHighlight.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var tl = PhysicalToDip(r.Left, r.Top);
+        var br = PhysicalToDip(r.Right, r.Bottom);
+        var left = Math.Max(0, tl.X);
+        var top = Math.Max(0, tl.Y);
+        WindowHighlight.Margin = new Thickness(left, top, 0, 0);
+        WindowHighlight.Width = Math.Max(0, br.X - left);
+        WindowHighlight.Height = Math.Max(0, br.Y - top);
+        WindowHighlight.Visibility = Visibility.Visible;
+    }
+
+    // ==================== 阶段三：标注 ====================
+
+    /// <summary>从选区调整进入标注：裁剪选区底图、显示编辑层与工具栏，并激活指定工具</summary>
+    private void EnterEditing(AnnotationTool tool)
+    {
+        var phys = GetSelectionPhysicalRect();
+        if (phys.Width < 2 || phys.Height < 2) return;
+
+        _actions.Clear();
+        _redoActions.Clear();
+        _preview = null;
+        _numberSeed = 0;
+        _workBitmap?.Dispose();
+        var crop = new System.Drawing.Rectangle(phys.X - _physicalBounds.X, phys.Y - _physicalBounds.Y, phys.Width, phys.Height);
+        _workBitmap = _fullScreenBitmap!.Clone(crop, _fullScreenBitmap.PixelFormat);
+
+        EditImage.Margin = new Thickness(_selTopLeftDip.X, _selTopLeftDip.Y, 0, 0);
+        EditImage.Width = _selWidthDip;
+        EditImage.Height = _selHeightDip;
+        EditBorder.Margin = new Thickness(_selTopLeftDip.X, _selTopLeftDip.Y, 0, 0);
+        EditBorder.Width = _selWidthDip;
+        EditBorder.Height = _selHeightDip;
+
+        SelectionRectangle.Visibility = Visibility.Collapsed;
+        SizeTip.Visibility = Visibility.Collapsed;
+        SetHandlesVisible(false);
+        HideCrosshair();
+        HideMagnifier();
+        WindowHighlight.Visibility = Visibility.Collapsed;
+
+        EditImage.Visibility = Visibility.Visible;
+        EditBorder.Visibility = Visibility.Visible;
+
+        _currentTool = tool;
+        HighlightToolButton(tool.ToString());
+        RenderCurrent();
+
+        _stage = Stage.Editing;
+        ToolBar.Visibility = Visibility.Visible;
+        PositionToolbar();
+        Cursor = Cursors.Arrow;
+    }
+
+    private void EnsureWorkBitmap()
+    {
+        if (_workBitmap != null || _fullScreenBitmap == null) return;
+        var phys = GetSelectionPhysicalRect();
+        if (phys.Width < 1 || phys.Height < 1)
+            phys = new System.Drawing.Rectangle(_physicalBounds.X, _physicalBounds.Y, _physicalBounds.Width, _physicalBounds.Height);
+        var crop = new System.Drawing.Rectangle(phys.X - _physicalBounds.X, phys.Y - _physicalBounds.Y, phys.Width, phys.Height);
+        crop.Intersect(new System.Drawing.Rectangle(0, 0, _fullScreenBitmap.Width, _fullScreenBitmap.Height));
+        if (crop.Width < 1 || crop.Height < 1) return;
+        _workBitmap = _fullScreenBitmap.Clone(crop, _fullScreenBitmap.PixelFormat);
+    }
+
+    /// <summary>DIP 坐标 → 选区底图物理像素坐标（比例映射，裁剪到边界内）</summary>
+    private System.Drawing.Point ToPhysicalPixel(System.Windows.Point dip)
+    {
+        var rx = _selWidthDip > 0 ? (dip.X - _selTopLeftDip.X) / _selWidthDip : 0;
+        var ry = _selHeightDip > 0 ? (dip.Y - _selTopLeftDip.Y) / _selHeightDip : 0;
+        var w = _workBitmap!.Width;
+        var h = _workBitmap.Height;
+        return new System.Drawing.Point(
+            Math.Max(0, Math.Min(w - 1, (int)(rx * w))),
+            Math.Max(0, Math.Min(h - 1, (int)(ry * h))));
+    }
+
+    private void RenderCurrent()
+    {
+        if (_workBitmap == null) return;
+        using var composed = AnnotationRenderer.Render(_workBitmap, _actions, _preview);
+        EditImage.Source = ScreenCaptureService.ToBitmapSource(composed);
+    }
+
+    private void HandleEditMouseDown(MouseButtonEventArgs e)
+    {
+        if (IsAncestor(ToolBar, e.OriginalSource as DependencyObject)) return;
+        if (IsAncestor(TextInputBox, e.OriginalSource as DependencyObject)) return;
+
+        var dip = e.GetPosition(this);
+        if (dip.X < _selTopLeftDip.X || dip.Y < _selTopLeftDip.Y ||
+            dip.X > _selTopLeftDip.X + _selWidthDip || dip.Y > _selTopLeftDip.Y + _selHeightDip)
+            return;
+
+        var phys = ToPhysicalPixel(dip);
+
+        if (_currentTool == AnnotationTool.Number)
+        {
+            AddAction(new AnnotationAction
+            {
+                Tool = AnnotationTool.Number, X1 = phys.X, Y1 = phys.Y,
+                Number = ++_numberSeed, Color = _currentColor, Thickness = _thickness
+            });
+            RenderCurrent();
+            return;
+        }
+
+        if (_currentTool == AnnotationTool.Text)
+        {
+            _textTargetDip = dip;
+            TextInputBox.Margin = new Thickness(dip.X, dip.Y, 0, 0);
+            TextInputBox.Text = string.Empty;
+            TextInputBox.Visibility = Visibility.Visible;
+            TextInputBox.Focus();
+            return;
+        }
+
+        _drawing = true;
+        _preview = new AnnotationAction
+        {
+            Tool = _currentTool, Color = _currentColor, Thickness = _thickness,
+            X1 = phys.X, Y1 = phys.Y, X2 = phys.X, Y2 = phys.Y
+        };
+        if (_currentTool is AnnotationTool.Freehand or AnnotationTool.Highlight)
+            _preview.Points.Add(phys);
+        CaptureMouse();
+    }
+
+    private void HandleEditMouseMove(System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_drawing || _preview == null) return;
+        var phys = ToPhysicalPixel(e.GetPosition(this));
+        if (_preview.Tool is AnnotationTool.Freehand or AnnotationTool.Highlight)
+        {
+            var last = _preview.Points.Count > 0 ? _preview.Points[^1] : new System.Drawing.Point(-1, -1);
+            if (phys.X != last.X || phys.Y != last.Y)
+                _preview.Points.Add(phys);
+        }
+        else
+        {
+            _preview.X2 = phys.X;
+            _preview.Y2 = phys.Y;
+        }
+        RenderCurrent();
+    }
+
+    private void HandleEditMouseUp(MouseButtonEventArgs e)
+    {
+        if (!_drawing) return;
+        _drawing = false;
+        ReleaseMouseCapture();
+        if (_preview == null) return;
+
+        var tooSmall = _preview.Tool is AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur
+                       && Math.Abs(_preview.X2 - _preview.X1) < 2
+                       && Math.Abs(_preview.Y2 - _preview.Y1) < 2;
+        if (!tooSmall)
+            AddAction(_preview);
+        _preview = null;
+        RenderCurrent();
+    }
+
+    private void AddAction(AnnotationAction action)
+    {
+        _actions.Add(action);
+        _redoActions.Clear();
+    }
+
+    private static bool IsAncestor(Visual ancestor, DependencyObject? node)
+    {
+        while (node != null)
+        {
+            if (ReferenceEquals(node, ancestor)) return true;
+            node = VisualTreeHelper.GetParent(node);
+        }
+        return false;
+    }
+
+    // ==================== 工具栏事件 ====================
+
+    private static readonly System.Windows.Media.Brush SelectHighlight =
+        new SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 10, 132, 255));
+
+    private void ToolButton_Click(object sender, RoutedEventArgs e)
+    {
+        var btn = (Button)sender;
+        var tag = btn.Tag?.ToString() ?? string.Empty;
+        if (tag == "Undo")
+        {
+            Undo();
+            return;
+        }
+        if (tag == "Redo")
+        {
+            Redo();
+            return;
+        }
+        ActivateTool(tag);
+    }
+
+    /// <summary>激活工具：选区调整阶段点击工具会先进入标注阶段；标注阶段则直接切换工具</summary>
+    private void ActivateTool(string tag)
+    {
+        if (!Enum.TryParse<AnnotationTool>(tag, out var tool)) return;
+        if (_stage == Stage.Adjust)
+        {
+            EnterEditing(tool);
+            return;
+        }
+        if (_stage == Stage.Editing)
+        {
+            _currentTool = tool;
+            HighlightToolButton(tag);
+        }
+    }
+
+    private void HighlightToolButton(string tag)
+    {
+        if (_currentToolButton != null)
+            _currentToolButton.Background = System.Windows.Media.Brushes.Transparent;
+        var btn = FindButtonByTag(ToolBar, tag);
+        if (btn != null)
+        {
+            btn.Background = SelectHighlight;
+            _currentToolButton = btn;
+        }
+    }
+
+    /// <summary>在可视树中按 Tag 查找按钮</summary>
+    private static Button? FindButtonByTag(DependencyObject root, string tag)
+    {
+        if (root is Button b && b.Tag?.ToString() == tag) return b;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var found = FindButtonByTag(VisualTreeHelper.GetChild(root, i), tag);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private void ColorButton_Click(object sender, RoutedEventArgs e)
+    {
+        var btn = (Button)sender;
+        var hex = btn.Tag?.ToString() ?? "#FFF22D2D";
+        var argb = unchecked((int)Convert.ToUInt32(hex.Substring(1), 16));
+        _currentColor = System.Drawing.Color.FromArgb(argb);
+        if (_currentColorButton != null)
+            _currentColorButton.BorderThickness = new Thickness(0);
+        btn.BorderThickness = new Thickness(2);
+        btn.BorderBrush = System.Windows.Media.Brushes.White;
+        _currentColorButton = btn;
+    }
+
+    private void ThicknessButton_Click(object sender, RoutedEventArgs e)
+    {
+        var btn = (Button)sender;
+        if (int.TryParse(btn.Tag?.ToString(), out var thickness))
+        {
+            _thickness = thickness;
+            if (_currentThicknessButton != null)
+                _currentThicknessButton.Background = System.Windows.Media.Brushes.Transparent;
+            btn.Background = SelectHighlight;
+            _currentThicknessButton = btn;
+        }
+    }
+
+    private void TextInputBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            var text = TextInputBox.Text.Trim();
+            if (text.Length > 0)
+            {
+                var phys = ToPhysicalPixel(_textTargetDip);
+                AddAction(new AnnotationAction
+                {
+                    Tool = AnnotationTool.Text, X1 = phys.X, Y1 = phys.Y,
+                    Text = text, Color = _currentColor, Thickness = _thickness
+                });
+                RenderCurrent();
+            }
+            TextInputBox.Visibility = Visibility.Collapsed;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            TextInputBox.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void Undo()
+    {
+        if (_stage == Stage.Adjust || _actions.Count == 0) return;
+        var last = _actions[^1];
+        _actions.RemoveAt(_actions.Count - 1);
+        _redoActions.Add(last);
+        if (last.Tool == AnnotationTool.Number) ResyncNumberSeed();
+        RenderCurrent();
+    }
+
+    private void Redo()
+    {
+        if (_stage == Stage.Adjust || _redoActions.Count == 0) return;
+        var a = _redoActions[^1];
+        _redoActions.RemoveAt(_redoActions.Count - 1);
+        _actions.Add(a);
+        if (a.Tool == AnnotationTool.Number && a.Number > _numberSeed) _numberSeed = a.Number;
+        RenderCurrent();
+    }
+
+    private void ResyncNumberSeed()
+    {
+        _numberSeed = 0;
+        foreach (var a in _actions)
+            if (a.Tool == AnnotationTool.Number && a.Number > _numberSeed)
+                _numberSeed = a.Number;
+    }
+
+    private void ActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        var tag = ((Button)sender).Tag?.ToString() ?? string.Empty;
+        switch (tag)
+        {
+            case "Cancel":
+                OnCancelled();
+                break;
+            case "Copy":
+                CopyToClipboardAndFinish();
+                break;
+            case "Save":
+                SaveResult();
+                break;
+            case "Pin":
+            case "Translate":
+                ActionRequested?.Invoke(this, new CaptureActionEventArgs(tag, BuildResult()));
+                Finish();
+                break;
+            case "Scroll":
+                RequestScrollCapture();
+                break;
+            case "Ocr":
+                RequestOcr();
+                break;
+        }
+    }
+
+    /// <summary>对当前选区（含标注）发起文字识别：交给 App 做 OCR 并弹出识别结果窗</summary>
+    private void RequestOcr()
+    {
+        if (_stage == Stage.Selecting) return;
+        ActionRequested?.Invoke(this, new CaptureActionEventArgs("Ocr", BuildResult()));
+        Finish();
+    }
+
+    /// <summary>发起滚动长截图：校验选区后交给 App 编排（隐藏遮罩 → 用户手动滚动拼接）</summary>
+    private void RequestScrollCapture()
+    {
+        if (_stage == Stage.Selecting) return;
+        var phys = GetSelectionPhysicalRect();
+        if (phys.Width < 60 || phys.Height < ScrollCaptureService.MinSelectionHeight)
+        {
+            WinMessageBox.Show(
+                $"选区太小（{phys.Width}×{phys.Height}）。滚动长截图需要较高的选区，" +
+                $"建议高度至少 {ScrollCaptureService.MinSelectionHeight} 像素，否则相邻两帧可能没有重叠。",
+                "滚动长截图", WinButton.OK, WinImage.Information);
+            return;
+        }
+        ScrollCaptureRequested?.Invoke(this, new ScrollCaptureRequestEventArgs(phys, InitialForegroundWindow));
+    }
+
+    /// <summary>外部流程（滚动长截图）结束时强制关闭遮罩</summary>
+    public void CloseExternal()
+    {
+        try { Finish(); } catch { /* ignore */ }
+    }
+
+    private void CopyToClipboardAndFinish()
+    {
+        try
+        {
+            using var bmp = BuildResult();
+            System.Windows.Clipboard.SetImage(ScreenCaptureService.ToBitmapSource(bmp));
+            Finish();
+        }
+        catch (Exception ex)
+        {
+            WinMessageBox.Show("复制到剪贴板失败：" + ex.Message, "锐截", WinButton.OK, WinImage.Error);
+        }
+    }
+
+    private System.Drawing.Bitmap BuildResult()
+    {
+        EnsureWorkBitmap();
+        return AnnotationRenderer.Render(_workBitmap!, _actions);
+    }
+
+    private void SaveResult()
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "PNG 图片|*.png",
+            FileName = $"SharpCapture_{DateTime.Now:yyyyMMdd_HHmmss}.png"
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            using var bmp = BuildResult();
+            bmp.Save(dlg.FileName, ImageFormat.Png);
+            Finish();
+        }
+        catch (Exception ex)
+        {
+            WinMessageBox.Show("保存失败：" + ex.Message, "锐截", WinButton.OK, WinImage.Error);
+        }
+    }
+
+    // ==================== 快捷键 ====================
+
+    private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            if (TextInputBox.Visibility == Visibility.Visible)
+            {
+                TextInputBox.Visibility = Visibility.Collapsed;
+                return;
+            }
+            OnCancelled();
+            return;
+        }
+
+        var ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+
+        // 正在文字输入：除 Esc 外不响应窗口级快捷键（避免把输入的字符当作工具键/触发滚动长截图）
+        if (TextInputBox.Visibility == Visibility.Visible && TextInputBox.IsKeyboardFocusWithin)
+            return;
+
+        if (_stage == Stage.Selecting)
+        {
+            // 尚未框选时按 Enter：直接选中整个屏幕
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                SelectFullScreen();
+            }
+            return;
+        }
+
+        if (_stage == Stage.Adjust)
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                CopyToClipboardAndFinish();
+                return;
+            }
+            if (e.Key == Key.L)
+            {
+                e.Handled = true;
+                RequestScrollCapture();
+                return;
+            }
+            if (e.Key == Key.O)
+            {
+                e.Handled = true;
+                RequestOcr();
+                return;
+            }
+            if (ctrl && e.Key == Key.Z)
+            {
+                Undo();
+                return;
+            }
+            if (ctrl && e.Key == Key.Y)
+            {
+                Redo();
+                return;
+            }
+            if (e.Key == Key.D0)
+            {
+                ActivateTool("Blur");
+                return;
+            }
+            if (e.Key >= Key.D1 && e.Key <= Key.D9)
+            {
+                ActivateTool(ToolTags[e.Key - Key.D1]);
+                return;
+            }
+            return;
+        }
+
+        // Editing
+        if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+        {
+            // 标注阶段按 Enter 同样确认并复制（文字输入框内的 Enter 由输入框自己处理，不会冒泡到这里）
+            e.Handled = true;
+            CopyToClipboardAndFinish();
+        }
+        else if (e.Key == Key.L)
+        {
+            e.Handled = true;
+            RequestScrollCapture();
+        }
+        else if (e.Key == Key.O)
+        {
+            e.Handled = true;
+            RequestOcr();
+        }
+        else if (e.Key == Key.Z && ctrl)
+        {
+            Undo();
+        }
+        else if (e.Key == Key.Y && ctrl)
+        {
+            Redo();
+        }
+        else if (e.Key == Key.C && ctrl)
+        {
+            ActionButton_Click(CopyButtonProxy(), new RoutedEventArgs());
+        }
+        else if (e.Key == Key.S && ctrl)
+        {
+            ActionButton_Click(SaveButtonProxy(), new RoutedEventArgs());
+        }
+        else if (e.Key == Key.D0)
+        {
+            ActivateTool("Blur");
+        }
+        else if (e.Key >= Key.D1 && e.Key <= Key.D9)
+        {
+            ActivateTool(ToolTags[e.Key - Key.D1]);
+        }
+    }
+
+    private void SelectFullScreen()
+    {
+        EnterAdjust(0, 0, ActualWidth, ActualHeight);
+    }
+
+    /// <summary>快捷键复用的按钮代理（仅取 Tag，不参与交互树）</summary>
+    private Button CopyButtonProxy() => new() { Tag = "Copy" };
+    private Button SaveButtonProxy() => new() { Tag = "Save" };
+
+    // ==================== 工具栏定位与结束 ====================
+
+    private void PositionToolbar()
+    {
+        ToolBar.UpdateLayout();
+        var toolWidth = ToolBar.ActualWidth > 0 ? ToolBar.ActualWidth : 600;
+        var toolHeight = ToolBar.ActualHeight > 0 ? ToolBar.ActualHeight : 80;
+
+        var toolLeft = _selTopLeftDip.X + Math.Max(0, (_selWidthDip - toolWidth) / 2);
+        toolLeft = Math.Clamp(toolLeft, 0, Math.Max(0, ActualWidth - toolWidth));
+        var toolTop = _selTopLeftDip.Y + _selHeightDip + 6;
+        if (toolTop + toolHeight > ActualHeight)
+        {
+            toolTop = _selTopLeftDip.Y - toolHeight - 6; // 下方放不下则放到选区上方
+            if (toolTop < 0)
+            {
+                // 上下都放不下（如整窗/全屏选区）：贴在选区内部下沿
+                toolTop = Math.Max(0, Math.Min(ActualHeight - toolHeight, _selTopLeftDip.Y + _selHeightDip - toolHeight - 8));
+            }
+        }
+
+        ToolBar.Margin = new Thickness(toolLeft, toolTop, 0, 0);
+    }
+
+    private void OnCancelled()
+    {
+        Cancelled?.Invoke(this, EventArgs.Empty);
+        Finish();
+    }
+
+    /// <summary>关闭并释放位图资源；App 层通过 Closed 事件清理引用</summary>
+    private void Finish()
+    {
+        Close();
+        _workBitmap?.Dispose();
+        _fullScreenBitmap?.Dispose();
+        PreCapturedBitmap?.Dispose();
+        PreCapturedBitmap = null;
+        _workBitmap = null;
+        _fullScreenBitmap = null;
+    }
+}
+
+/// <summary>截图操作请求参数</summary>
+public sealed class CaptureActionEventArgs : EventArgs
+{
+    /// <summary>"Pin" 或 "Translate"</summary>
+    public string Action { get; }
+    /// <summary>最终合成图（含标注），所有权已移交，接收方负责释放</summary>
+    public System.Drawing.Bitmap Image { get; }
+
+    public CaptureActionEventArgs(string action, System.Drawing.Bitmap image)
+    {
+        Action = action;
+        Image = image;
+    }
+}
+
+/// <summary>滚动长截图请求参数</summary>
+public sealed class ScrollCaptureRequestEventArgs : EventArgs
+{
+    /// <summary>选区（物理像素，整屏坐标）</summary>
+    public System.Drawing.Rectangle PhysicalRegion { get; }
+
+    /// <summary>打开遮罩前的前台窗口句柄（目标窗口兜底）</summary>
+    public IntPtr InitialForeground { get; }
+
+    public ScrollCaptureRequestEventArgs(System.Drawing.Rectangle physicalRegion, IntPtr initialForeground)
+    {
+        PhysicalRegion = physicalRegion;
+        InitialForeground = initialForeground;
+    }
+}

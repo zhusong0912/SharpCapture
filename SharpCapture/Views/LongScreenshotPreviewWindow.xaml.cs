@@ -1,0 +1,70 @@
+using System.Windows;
+using SharpCapture.Services;
+
+namespace SharpCapture.Views;
+
+/// <summary>
+/// 滚动长截图结果预览窗：纵向滚动查看拼接后的长图，支持复制到剪贴板、保存为 PNG。
+/// 关闭窗口时释放传入的长图 Bitmap。
+/// </summary>
+public partial class LongScreenshotPreviewWindow : Window
+{
+    private readonly System.Drawing.Bitmap _bitmap;
+    private readonly System.Windows.Media.Imaging.BitmapSource _source;
+
+    public LongScreenshotPreviewWindow(System.Drawing.Bitmap bitmap, int frames, string message)
+    {
+        InitializeComponent();
+        _bitmap = bitmap;
+        _source = ScreenCaptureService.ToBitmapSource(bitmap);
+        PreviewImage.Source = _source;
+
+        Title = $"长截图预览 · {bitmap.Width} × {bitmap.Height}";
+        TxtInfo.Text = $"{bitmap.Width} × {bitmap.Height} px · {frames} 帧";
+        TxtHint.Text = message;
+    }
+
+    private void Copy_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetImage(_source);
+            TxtHint.Text = "已复制到剪贴板";
+        }
+        catch (Exception ex)
+        {
+            TxtHint.Text = "复制失败：" + ex.Message;
+        }
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "PNG 图片|*.png",
+            FileName = $"SharpCapture_Long_{DateTime.Now:yyyyMMdd_HHmmss}.png"
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            _bitmap.Save(dlg.FileName, System.Drawing.Imaging.ImageFormat.Png);
+            TxtHint.Text = "已保存：" + System.IO.Path.GetFileName(dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            TxtHint.Text = "保存失败：" + ex.Message;
+        }
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Escape) Close();
+    }
+
+    private void Window_Closed(object? sender, EventArgs e)
+    {
+        try { _bitmap.Dispose(); } catch { /* ignore */ }
+    }
+}

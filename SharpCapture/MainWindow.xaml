@@ -1,0 +1,34 @@
+﻿<Window x:Class="SharpCapture.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="锐截 SharpCapture" Height="400" Width="520"
+        Icon="pack://application:,,,/Assets/app.ico"
+        WindowStartupLocation="CenterScreen"
+        MinWidth="480" MinHeight="320">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="锐截 SharpCapture" FontSize="22" FontWeight="SemiBold"/>
+        <TextBlock Grid.Row="1" Text="截图 · 贴图 · 翻译  —  阶段 01 演示" FontSize="13" 
+                   Foreground="#666" Margin="0,6,0,18"/>
+
+        <StackPanel Grid.Row="2">
+            <TextBlock Text="快捷键" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10"/>
+            <TextBlock Text="Alt + X    截图（框选/点击整窗 → 调整选区 → 标注）" FontSize="13" Margin="0,4" FontFamily="Consolas"/>
+            <TextBlock Text="Alt + W    截屏翻译（框选后直接 OCR + 翻译）" FontSize="13" Margin="0,4" FontFamily="Consolas"/>
+            <TextBlock Text="Alt + E / Q / S    划词翻译 / 输入翻译 / 静默OCR" FontSize="13" Margin="0,4" FontFamily="Consolas"/>
+            <TextBlock Text="设置 → 热键可另绑：延时 3 秒截图、截图复制/保存/贴图、滚动截图、文字识别后复制" FontSize="12" Margin="0,6,0,2" FontFamily="Consolas"/>
+            <TextBlock Text="截图内：单击窗口选整窗，拖动/控制点调选区，Enter/双击复制，1-0 选工具；工具栏「文字识别」或 O 键只 OCR 识别文字" FontSize="12" Margin="0,10,0,2" FontFamily="Consolas"/>
+            <TextBlock Text="滚动长截图：选区调整/标注时按 L（或点工具栏滚动图标），自己滚轮滚动，左键结束，Esc 取消" FontSize="12" Margin="0,2,0,2" FontFamily="Consolas"/>
+            <TextBlock Text="托盘右键    菜单（截图 / 截图翻译 / 设置 / 退出）" FontSize="13" Margin="0,10,0,4" FontFamily="Consolas"/>
+        </StackPanel>
+
+        <Button Grid.Row="3" Content="立即截图" HorizontalAlignment="Left" 
+                Padding="20,8" FontSize="14" Click="ScreenshotButton_Click"/>
+    </Grid>
+</Window>

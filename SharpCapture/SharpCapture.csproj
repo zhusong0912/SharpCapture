@@ -1,0 +1,38 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 应用图标：同时作为 exe 图标（资源管理器/任务栏）和窗口/托盘图标（WPF Resource） -->
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- WFAC010：WinForms 分析器要求 DPI 设置放到 ApplicationHighDpiMode；但本项目是 WPF，
+         WPF 只认 app.manifest 里的 PerMonitorV2 声明，因此保留 manifest 并关闭该提示 -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <!-- 只面向 Windows x64：
+         1) 让 NuGet 包只解析 win-x64 的原生库，不再把 android/ios/linux/osx/win-arm64 等
+            全平台运行时复制进输出目录（此前 runtimes 目录达 463MB，其中 win-x64 仅约 46MB）；
+         2) LLamaSharp.Backend.Cpu 的 props 会按 RuntimeIdentifier 只挑选 win-x64 的原生库；
+         3) AppendRuntimeIdentifierToOutputPath=false 保持输出仍在 bin\<配置>\net8.0-windows\，
+            不新增 win-x64 子目录；SelfContained=false 保持框架依赖（不打包整个 .NET 运行时）。 -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 窗口图标与托盘图标通过 pack://application:,,,/Assets/app.ico 读取，需作为 WPF 资源内嵌 -->
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="RapidOcrNet" Version="4.2.0" />
+    <PackageReference Include="LLamaSharp" Version="0.30.0" />
+    <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.30.0" />
+  </ItemGroup>
+
+</Project>

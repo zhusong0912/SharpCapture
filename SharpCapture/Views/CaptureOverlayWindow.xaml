@@ -1,0 +1,207 @@
+<Window x:Class="SharpCapture.Views.CaptureOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="截图"
+        WindowStyle="None"
+        Background="Black"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        Cursor="Cross"
+        Loaded="Window_Loaded"
+        KeyDown="Window_KeyDown"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown"
+        MouseRightButtonDown="Window_MouseRightButtonDown"
+        MouseMove="Window_MouseMove"
+        MouseLeftButtonUp="Window_MouseLeftButtonUp">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="IconButton.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <!-- 图标绘制的通用画刷 -->
+            <SolidColorBrush x:Key="PathStroke" Color="#FFEAEAEA"/>
+            <Style x:Key="IcoPath" TargetType="Path">
+                <Setter Property="Stroke" Value="{StaticResource PathStroke}"/>
+                <Setter Property="StrokeThickness" Value="1.4"/>
+                <Setter Property="Fill" Value="Transparent"/>
+                <Setter Property="StrokeLineJoin" Value="Round"/>
+                <Setter Property="StrokeStartLineCap" Value="Round"/>
+                <Setter Property="StrokeEndLineCap" Value="Round"/>
+                <Setter Property="Width" Value="16"/>
+                <Setter Property="Height" Value="16"/>
+                <Setter Property="Stretch" Value="Uniform"/>
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid x:Name="RootGrid">
+        <!-- 框选阶段：底图按 1:1 设备像素铺满（NearestNeighbor 不做插值，避免整屏底图发糊） -->
+        <Image x:Name="BackgroundImage" Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Top"
+               IsHitTestVisible="False" RenderOptions.BitmapScalingMode="NearestNeighbor" SnapsToDevicePixels="True"/>
+        <!-- 选区外暗化：用四块矩形围出选区「洞口」，选区里直接露出底下 1:1 原图。
+             不能用 ImageBrush 填 SelectionRectangle 来显示选区（相对 Viewbox 会触发重采样，选区画面发糊）。 -->
+        <Rectangle x:Name="DimTop" Fill="#80000000" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <Rectangle x:Name="DimBottom" Fill="#80000000" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <Rectangle x:Name="DimLeft" Fill="#80000000" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <Rectangle x:Name="DimRight" Fill="#80000000" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+
+        <!-- 悬停窗口高亮（点击即可选中整个窗口） -->
+        <Rectangle x:Name="WindowHighlight" Stroke="#FF00B4FF" StrokeThickness="1.5" Fill="#2200B4FF"
+                   Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+
+        <Rectangle x:Name="SelectionRectangle" Stroke="#FF00B4FF" StrokeThickness="1.5" Visibility="Collapsed"
+                   HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <Border x:Name="SizeTip" Background="#CC000000" Padding="6,3" CornerRadius="3" Visibility="Collapsed"
+                HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+            <TextBlock x:Name="SizeTipText" Foreground="White" FontSize="12" FontFamily="Consolas"/>
+        </Border>
+
+        <!-- 编辑阶段：选区内显示合成图（1:1 像素显示，NearestNeighbor 不做插值）+ 边框 -->
+        <Image x:Name="EditImage" Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Top"
+               Visibility="Collapsed" IsHitTestVisible="False"
+               RenderOptions.BitmapScalingMode="NearestNeighbor" SnapsToDevicePixels="True"/>
+        <Rectangle x:Name="EditBorder" Stroke="#FF00B4FF" StrokeThickness="1.5" Fill="Transparent"
+                   HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False"/>
+
+        <!-- 深色圆角浮动工具栏（双排，图标化） -->
+        <Border x:Name="ToolBar" Visibility="Collapsed" Background="#E81E1E1E" BorderBrush="#55FFFFFF"
+                BorderThickness="1" CornerRadius="8" Padding="8,6" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <StackPanel>
+                <!-- 第一排：标注工具 + 操作 -->
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <Button Tag="Rect" Style="{StaticResource IconBtn}" ToolTip="矩形 (1)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoRect}"/>
+                    </Button>
+                    <Button Tag="Ellipse" Style="{StaticResource IconBtn}" ToolTip="椭圆 (2)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoEllipse}"/>
+                    </Button>
+                    <Button Tag="Line" Style="{StaticResource IconBtn}" ToolTip="直线 (3)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoLine}"/>
+                    </Button>
+                    <Button Tag="Arrow" Style="{StaticResource IconBtn}" ToolTip="箭头 (4)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoArrow}"/>
+                    </Button>
+                    <Button Tag="Freehand" Style="{StaticResource IconBtn}" ToolTip="画笔 (5)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoPen}"/>
+                    </Button>
+                    <Button Tag="Highlight" Style="{StaticResource IconBtn}" ToolTip="高亮 (9)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoHighlight}"/>
+                    </Button>
+                    <Button Tag="Text" Style="{StaticResource IconBtn}" ToolTip="文字 (6)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoText}"/>
+                    </Button>
+                    <Button Tag="Number" Style="{StaticResource IconBtn}" ToolTip="序号 (7)" Click="ToolButton_Click">
+                        <Grid Width="16" Height="16">
+                            <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoNumber}"/>
+                            <TextBlock Text="1" FontSize="9" Foreground="{StaticResource PathStroke}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,1,0,0"/>
+                        </Grid>
+                    </Button>
+                    <Button Tag="Mosaic" Style="{StaticResource IconBtn}" ToolTip="马赛克 (8)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoMosaic}" Stretch="Uniform"/>
+                    </Button>
+                    <Button Tag="Blur" Style="{StaticResource IconBtn}" ToolTip="模糊 (0)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoBlur}" Stretch="Uniform"/>
+                    </Button>
+                    <Button Tag="Undo" Style="{StaticResource IconBtn}" ToolTip="撤销 (Ctrl+Z)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoUndo}"/>
+                    </Button>
+                    <Button Tag="Redo" Style="{StaticResource IconBtn}" ToolTip="重做 (Ctrl+Y)" Click="ToolButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoRedo}"/>
+                    </Button>
+
+                    <!-- 分隔 -->
+                    <Rectangle Width="1" Height="22" Fill="#44FFFFFF" Margin="6,0"/>
+
+                    <Button Tag="Save" Style="{StaticResource IconBtn}" ToolTip="保存到文件 (Ctrl+S)" Click="ActionButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoSave}"/>
+                    </Button>
+                    <Button Tag="Pin" Style="{StaticResource IconBtn}" ToolTip="贴图到屏幕" Click="ActionButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoPin}"/>
+                    </Button>
+                    <Button Tag="Translate" Style="{StaticResource IconBtn}" ToolTip="截屏翻译" Click="ActionButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoTranslate}"/>
+                    </Button>
+                    <Button Tag="Ocr" Style="{StaticResource IconBtn}" ToolTip="识别图中文字 (OCR) (O)" Click="ActionButton_Click"
+                            AutomationProperties.Name="文字识别">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoOcr}" Stretch="Uniform"/>
+                    </Button>
+                    <Button Tag="Scroll" Style="{StaticResource IconBtn}" ToolTip="滚动长截图 (L)" Click="ActionButton_Click"
+                            AutomationProperties.Name="滚动长截图">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoScroll}"/>
+                    </Button>
+                    <Button Tag="Cancel" Style="{StaticResource IconBtn}" ToolTip="取消 (Esc / 右键)" Click="ActionButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoCancel}" Stroke="#FFFF6B6B"/>
+                    </Button>
+                </StackPanel>
+
+                <!-- 第二排：颜色 + 粗细，复制按钮放在最右侧（工具栏右下角，便于点击） -->
+                <Grid>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                        <TextBlock Text="颜色" VerticalAlignment="Center" Margin="4,0,6,0" FontSize="11" Foreground="#FFBFBFBF"/>
+                        <Button Tag="#FFF22D2D" Style="{StaticResource SmallBtn}" Background="#FFF22D2D" ToolTip="红" Click="ColorButton_Click"/>
+                        <Button Tag="#FFFFD429" Style="{StaticResource SmallBtn}" Background="#FFFFD429" ToolTip="黄" Click="ColorButton_Click"/>
+                        <Button Tag="#FF34C759" Style="{StaticResource SmallBtn}" Background="#FF34C759" ToolTip="绿" Click="ColorButton_Click"/>
+                        <Button Tag="#FF3478F6" Style="{StaticResource SmallBtn}" Background="#FF3478F6" ToolTip="蓝" Click="ColorButton_Click"/>
+                        <Button Tag="#FFAF52DE" Style="{StaticResource SmallBtn}" Background="#FFAF52DE" ToolTip="紫" Click="ColorButton_Click"/>
+                        <Button Tag="#FFFFFFFF" Style="{StaticResource SmallBtn}" Background="#FFFFFFFF" ToolTip="白" Click="ColorButton_Click"/>
+                        <Button Tag="#FF1C1C1C" Style="{StaticResource SmallBtn}" Background="#FF1C1C1C" ToolTip="黑" Click="ColorButton_Click"/>
+
+                        <Rectangle Width="1" Height="18" Fill="#44FFFFFF" Margin="8,0"/>
+
+                        <TextBlock Text="粗细" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11" Foreground="#FFBFBFBF"/>
+                        <Button Content="1" Tag="1" Style="{StaticResource SmallBtn}" ToolTip="细" Click="ThicknessButton_Click"/>
+                        <Button Content="3" Tag="3" Style="{StaticResource SmallBtn}" ToolTip="中" Click="ThicknessButton_Click"/>
+                        <Button Content="5" Tag="5" Style="{StaticResource SmallBtn}" ToolTip="粗" Click="ThicknessButton_Click"/>
+                    </StackPanel>
+
+                    <Button Tag="Copy" Style="{StaticResource IconBtn}" HorizontalAlignment="Right"
+                            ToolTip="复制到剪贴板 (Ctrl+C / Enter)" Click="ActionButton_Click"
+                            AutomationProperties.Name="复制">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoCopy}"/>
+                    </Button>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- 文字输入 -->
+        <TextBox x:Name="TextInputBox" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top"
+                 Width="180" FontSize="14" Padding="4,2" Background="White" BorderBrush="#FF00B4FF"
+                 BorderThickness="1" KeyDown="TextInputBox_KeyDown"/>
+
+        <!-- 顶层辅助层：十字准线 / 选区控制点 / 放大镜（不拦截鼠标，命中由坐标计算） -->
+        <Canvas x:Name="TopCanvas" IsHitTestVisible="False">
+            <!-- 十字准线 -->
+            <Line x:Name="CrossH" Stroke="#D900B4FF" StrokeThickness="1" Visibility="Collapsed"/>
+            <Line x:Name="CrossV" Stroke="#D900B4FF" StrokeThickness="1" Visibility="Collapsed"/>
+
+            <!-- 选区 8 个控制点（调整选区大小；仅在选区调整阶段显示） -->
+            <Rectangle x:Name="HandleNW" Width="8" Height="8" Fill="White" Stroke="#FF00B4FF" StrokeThickness="1" Visibility="Collapsed"/>
+            <Rectangle x:Name="HandleN"  Width="8" Height="8" Fill="White" Stroke="#FF00B4FF" StrokeThickness="1" Visibility="Collapsed"/>
+            <Rectangle x:Name="HandleNE" Width="8" Height="8" Fill="White" Stroke="#FF00B4FF" StrokeThickness="1" Visibility="Collapsed"/>
+            <Rectangle x:Name="HandleW"  Width="8" Height="8" Fill="White" Stroke="#FF00B4FF" StrokeThickness="1" Visibility="Collapsed"/>
+            <Rectangle x:Name="HandleE"  Width="8" Height="8" Fill="White" Stroke="#FF00B4FF" StrokeThickness="1" Visibility="Collapsed"/>
+            <Rectangle x:Name="HandleSW" Width="8" Height="8" Fill="White" Stroke="#FF00B4FF" StrokeThickness="1" Visibility="Collapsed"/>
+            <Rectangle x:Name="HandleS"  Width="8" Height="8" Fill="White" Stroke="#FF00B4FF" StrokeThickness="1" Visibility="Collapsed"/>
+            <Rectangle x:Name="HandleSE" Width="8" Height="8" Fill="White" Stroke="#FF00B4FF" StrokeThickness="1" Visibility="Collapsed"/>
+
+            <!-- 放大镜：放大预览 + 坐标 + 色值 -->
+            <Border x:Name="Magnifier" Width="140" Visibility="Collapsed" Background="#E61A1A1A"
+                    BorderBrush="#66FFFFFF" BorderThickness="1" CornerRadius="6" Padding="4">
+                <StackPanel>
+                    <Border Width="130" Height="110" ClipToBounds="True" CornerRadius="3" Background="Black">
+                        <Grid>
+                            <Rectangle x:Name="MagnifierImage"/>
+                            <Line X1="0" X2="130" Y1="55" Y2="55" Stroke="#90FFFFFF" StrokeThickness="1"/>
+                            <Line X1="65" X2="65" Y1="0" Y2="110" Stroke="#90FFFFFF" StrokeThickness="1"/>
+                            <Rectangle Width="4" Height="4" Fill="#FF00B4FF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <TextBlock x:Name="MagnifierInfo" Text="" Foreground="#FFEAEAEA" FontSize="11" FontFamily="Consolas"
+                               HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Border>
+        </Canvas>
+    </Grid>
+</Window>
