@@ -444,11 +444,13 @@ public partial class SettingsWindow : Window
 
     // ==================== 翻译引擎选择 ====================
 
-    private static readonly string[] EngineIds = { "Microsoft", "Google", "OpenAiCompatible", "QwenGguf" };
+    private static readonly string[] EngineIds = { "Microsoft", "Bilibili", "MyMemory", "Google", "OpenAiCompatible", "QwenGguf" };
 
     private static readonly Dictionary<string, string> EngineTitles = new()
     {
         ["Microsoft"] = "微软翻译（免费）",
+        ["Bilibili"] = "B站翻译（免费）",
+        ["MyMemory"] = "MyMemory 翻译（免费）",
         ["Google"] = "谷歌翻译（免费）",
         ["OpenAiCompatible"] = "自定义 OpenAI 接口",
         ["QwenGguf"] = "Qwen2.5 本地模型"
@@ -456,8 +458,10 @@ public partial class SettingsWindow : Window
 
     private static readonly Dictionary<string, string> EngineHints = new()
     {
-        ["Microsoft"] = "免费、免密钥，国内可直连。翻译内容会发送到微软翻译服务（需要联网），无需下载模型。",
-        ["Google"] = "免费、免密钥，翻译质量较好。国内直连可能不通，需配置系统代理；失败会自动回退本地模型。",
+        ["Microsoft"] = "免费、免密钥，国内可直连。使用 Edge 翻译新端点，无需下载模型；翻译内容会发送到微软服务。",
+        ["Bilibili"] = "B站 Index-Translate 免费大模型翻译，免注册免密钥，国内直连，质量较好。翻译内容会发送到 B站服务。",
+        ["MyMemory"] = "官方公开免费翻译 API，免密钥、国内可直连。匿名额度约 5000 字符/天，长文本自动分段翻译。",
+        ["Google"] = "免费、免密钥，翻译质量较好。国内直连通常不通，默认关闭；需配置系统代理后才可用。",
         ["OpenAiCompatible"] = "兼容标准 /chat/completions 协议，可接智谱 GLM、DeepSeek、OpenAI 等。需填写地址、API Key 和模型名。",
         ["QwenGguf"] = "完全离线，翻译内容不出本机。首次使用需下载约 1.04GB 模型；纯 CPU 可跑，一段话约 2-4 秒。"
     };
@@ -477,10 +481,14 @@ public partial class SettingsWindow : Window
         EngineRows.Clear();
         EngineSwitches.Clear();
         EngineRows["Microsoft"] = RowMicrosoft;
+        EngineRows["Bilibili"] = RowBilibili;
+        EngineRows["MyMemory"] = RowMyMemory;
         EngineRows["Google"] = RowGoogle;
         EngineRows["OpenAiCompatible"] = RowOpenAi;
         EngineRows["QwenGguf"] = RowQwen;
         EngineSwitches["Microsoft"] = SwMicrosoft;
+        EngineSwitches["Bilibili"] = SwBilibili;
+        EngineSwitches["MyMemory"] = SwMyMemory;
         EngineSwitches["Google"] = SwGoogle;
         EngineSwitches["OpenAiCompatible"] = SwOpenAi;
         EngineSwitches["QwenGguf"] = SwQwen;

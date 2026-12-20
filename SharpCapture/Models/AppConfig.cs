@@ -59,7 +59,9 @@ public sealed class AppConfig
             EngineEnabled = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
             {
                 ["Microsoft"] = true,
-                ["Google"] = true,
+                ["Bilibili"] = true,
+                ["MyMemory"] = true,
+                ["Google"] = false, // 国内普遍不可达，默认关闭；可在设置里手动开启
                 ["OpenAiCompatible"] = true,
                 ["QwenGguf"] = true
             }

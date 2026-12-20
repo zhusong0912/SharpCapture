@@ -419,6 +419,42 @@
                                               IsChecked="True" Tag="Microsoft" Click="EngineToggle_Click"/>
                                 </Grid>
                             </Border>
+                            <Border x:Name="RowBilibili" Style="{StaticResource EngineRow}" Tag="Bilibili"
+                                    MouseLeftButtonUp="EngineRow_Click">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="26" Height="26" CornerRadius="7" Background="#FFE8F3FF" Margin="0,0,10,0">
+                                        <TextBlock Text="B" FontSize="14" FontWeight="Bold" Foreground="#FF00A1D6"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <TextBlock Grid.Column="1" Text="B站翻译（免费）" FontSize="13" Foreground="#FF33373D"
+                                               VerticalAlignment="Center"/>
+                                    <CheckBox x:Name="SwBilibili" Grid.Column="2" Style="{StaticResource ToggleSwitch}"
+                                              IsChecked="True" Tag="Bilibili" Click="EngineToggle_Click"/>
+                                </Grid>
+                            </Border>
+                            <Border x:Name="RowMyMemory" Style="{StaticResource EngineRow}" Tag="MyMemory"
+                                    MouseLeftButtonUp="EngineRow_Click">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="26" Height="26" CornerRadius="7" Background="#FFEFEAFB" Margin="0,0,10,0">
+                                        <TextBlock Text="M" FontSize="14" FontWeight="Bold" Foreground="#FF7742D9"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <TextBlock Grid.Column="1" Text="MyMemory 翻译（免费）" FontSize="13" Foreground="#FF33373D"
+                                               VerticalAlignment="Center"/>
+                                    <CheckBox x:Name="SwMyMemory" Grid.Column="2" Style="{StaticResource ToggleSwitch}"
+                                              IsChecked="True" Tag="MyMemory" Click="EngineToggle_Click"/>
+                                </Grid>
+                            </Border>
                             <Border x:Name="RowGoogle" Style="{StaticResource EngineRow}" Tag="Google"
                                     MouseLeftButtonUp="EngineRow_Click">
                                 <Grid>

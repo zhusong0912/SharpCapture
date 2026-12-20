@@ -32,6 +32,8 @@ public static class TranslateEngineFactory
         // 注册内置引擎。新增引擎在这里加一行即可。
         Register("QwenGguf", () => new QwenGgufEngine());
         Register("Microsoft", () => new MicrosoftTranslateEngine());
+        Register("Bilibili", () => new BilibiliTranslateEngine());
+        Register("MyMemory", () => new MyMemoryTranslateEngine());
         Register("Google", () => new GoogleTranslateEngine());
         Register("OpenAiCompatible", () => new OpenAiCompatibleEngine());
     }
