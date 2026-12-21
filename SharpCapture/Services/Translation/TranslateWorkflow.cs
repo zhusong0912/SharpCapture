@@ -26,9 +26,60 @@ public sealed class TranslateWorkflow : IAsyncDisposable
     private readonly SemaphoreSlim _ocrLock = new(1, 1);
     private bool _ocrInitialized;
 
+    // 本地模型空闲自动卸载：翻译完闲置一段时间后释放权重，把内存从 ~1.2GB 降回 ~200MB。
+    // 只需一个计时器 + 时间戳，不另起线程；到点后由 EnsureEngineAsync 懒加载重新建立。
+    private static readonly TimeSpan LocalIdleTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan IdleCheckInterval = TimeSpan.FromSeconds(30);
+    private System.Threading.Timer? _idleUnloadTimer;
+    private long _lastLocalUseTicks;
+    private volatile bool _disposed;
+
     public TranslateWorkflow(string ocrLanguage = "ch")
     {
         _ocr = new OcrService(ocrLanguage);
+        _lastLocalUseTicks = DateTime.UtcNow.Ticks;
+        _idleUnloadTimer = new System.Threading.Timer(
+            OnIdleUnloadCheck, null, IdleCheckInterval, IdleCheckInterval);
+    }
+
+    /// <summary>本地引擎被使用前调用，刷新"最后使用时间"，推迟卸载。</summary>
+    private void TouchLocalUse() =>
+        System.Threading.Interlocked.Exchange(ref _lastLocalUseTicks, DateTime.UtcNow.Ticks);
+
+    /// <summary>
+    /// 定时检查：本地引擎闲置超过阈值就不再占用内存。
+    /// 释放时走引擎自己的锁，等正在进行的翻译结束才 Dispose，避免误伤。
+    /// 释放后从缓存移除，下次用到时 EnsureEngineAsync 会重新加载。
+    /// </summary>
+    private async void OnIdleUnloadCheck(object? state)
+    {
+        if (_disposed) return;
+        try
+        {
+            if (DateTime.UtcNow.Ticks - System.Threading.Interlocked.Read(ref _lastLocalUseTicks)
+                < LocalIdleTimeout.Ticks) return;
+
+            if (!_engines.TryGetValue("QwenGguf", out var engine)) return;
+            // 正在翻译时跳过，下一轮再检查
+            if (engine is QwenGgufEngine { IsBusy: true }) return;
+
+            // 用引擎自己的初始化锁保证与 EnsureEngineAsync 互斥
+            var gate = GetEngineLock("QwenGguf");
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                // 双重检查：拿锁期间可能又有人用了本地引擎
+                if (DateTime.UtcNow.Ticks - System.Threading.Interlocked.Read(ref _lastLocalUseTicks)
+                    < LocalIdleTimeout.Ticks) return;
+                if (!_engines.TryGetValue("QwenGguf", out var current)) return;
+                if (current is QwenGgufEngine { IsBusy: true }) return;
+                // 先从缓存摘除，使后续请求走重新加载路径；再等待在途翻译结束后释放权重
+                if (_engines.TryRemove("QwenGguf", out var removed))
+                    await removed.DisposeAsync().ConfigureAwait(false);
+            }
+            finally { gate.Release(); }
+        }
+        catch { /* 空闲卸载失败不影响主流程 */ }
     }
 
     /// <summary>OCR 是否使用中文识别器（false 时上层应提示下载中文模型）</summary>
@@ -267,6 +318,8 @@ public sealed class TranslateWorkflow : IAsyncDisposable
     /// <summary>按 Id 创建并缓存引擎实例；本地模型初始化较重，只做一次。未就绪抛 EngineNotReadyException。</summary>
     private async Task<ITranslateEngine> EnsureEngineAsync(string id, IProgress<string>? progress, CancellationToken ct)
     {
+        // 每次取用本地引擎都刷新时间戳，空闲卸载计时从最后一次实际使用算起
+        if (IsLocal(id)) TouchLocalUse();
         if (_engines.TryGetValue(id, out var existing)) return existing;
 
         var gate = GetEngineLock(id);
@@ -338,6 +391,9 @@ public sealed class TranslateWorkflow : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
+        _idleUnloadTimer?.Dispose();
+        _idleUnloadTimer = null;
         foreach (var engine in _engines.Values)
         {
             try { await engine.DisposeAsync(); } catch { /* 释放失败不影响关闭 */ }

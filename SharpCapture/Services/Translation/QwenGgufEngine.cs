@@ -89,9 +89,14 @@ public sealed class QwenGgufEngine : ITranslateEngine
                     loadPath = asciiName;
                 }
 
+                // 翻译按标点切句、单句很短，1024 上下文足够容纳 system+user prompt 与 512 token 译文。
+                // 钳制上限确保老配置文件里残留的 4096 也能降到 1024：KV cache 从约 112MB 降到约 28MB。
+                // 下限 512 兜底，避免异常配置导致模型无法加载。
+                var contextSize = Math.Clamp(config.ContextSize, 512, 1024);
+
                 var parameters = new ModelParams(loadPath)
                 {
-                    ContextSize = (uint)config.ContextSize,
+                    ContextSize = (uint)contextSize,
                     GpuLayerCount = config.GpuLayerCount,
                     Threads = threads
                 };
@@ -254,12 +259,23 @@ public sealed class QwenGgufEngine : ITranslateEngine
         return result;
     }
 
-    public ValueTask DisposeAsync()
+    /// <summary>是否有翻译正在进行。空闲卸载前检查，避免误伤正在使用的模型。</summary>
+    public bool IsBusy => _translateLock.CurrentCount == 0;
+
+    public async ValueTask DisposeAsync()
     {
-        _executor = null;
-        _weights?.Dispose();
-        _weights = null;
-        _translateLock.Dispose();
-        return ValueTask.CompletedTask;
+        // 等待在途翻译结束再释放权重：空闲卸载/退出时不会把正在用的模型抽掉。
+        await _translateLock.WaitAsync();
+        try
+        {
+            _executor = null;
+            _weights?.Dispose();
+            _weights = null;
+        }
+        finally
+        {
+            _translateLock.Release();
+            _translateLock.Dispose();
+        }
     }
 }
