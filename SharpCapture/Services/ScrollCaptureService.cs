@@ -4,8 +4,11 @@ using System.Runtime.InteropServices;
 
 namespace SharpCapture.Services;
 
-/// <summary>滚动长截图过程中的进度</summary>
-public sealed record ScrollCaptureProgress(int Frames, int TotalHeight, string Message);
+/// <summary>
+/// 滚动长截图过程中的进度。
+/// Thumbnail 为当前已拼接内容的等比缩略图（可能为 null），所有权移交接收方，用完需 Dispose。
+/// </summary>
+public sealed record ScrollCaptureProgress(int Frames, int TotalHeight, string Message, Bitmap? Thumbnail = null);
 
 /// <summary>滚动长截图结果（Image 所有权归调用方，用完需 Dispose）</summary>
 public sealed class ScrollCaptureResult
@@ -102,6 +105,22 @@ public static class ScrollCaptureService
         var reachedEnd = false;
         var message = "已完成";
         var missStreak = 0;
+        long lastThumbTick = 0;
+
+        // 统一上报进度：平时按 ~250ms 节流生成缩略图（避免每 30ms 都重建位图），关键节点强制生成。
+        // 返回的缩略图所有权随进度移交接收方，接收方负责 Dispose。
+        void ReportProgress(int frameCount, string text, bool force = false)
+        {
+            if (progress == null) return;
+            Bitmap? thumb = null;
+            var now = Environment.TickCount64;
+            if (force || now - lastThumbTick >= 250)
+            {
+                thumb = BuildThumbnail(rows, region.Width);
+                lastThumbTick = now;
+            }
+            progress.Report(new ScrollCaptureProgress(frameCount, rows.Count, text, thumb));
+        }
 
         try
         {
@@ -115,8 +134,7 @@ public static class ScrollCaptureService
             prev = CaptureStable(region, ct);
             rows = ReadAllRows(prev.Bmp);
             frames = 1;
-            progress?.Report(new ScrollCaptureProgress(frames, rows.Count,
-                "第 1 帧 · 请用滚轮滚动窗口，点击左键结束"));
+            ReportProgress(frames, "第 1 帧 · 请用滚轮滚动窗口，点击左键结束", force: true);
 
             // 3) 等待用户手动滚动：轮询抓帧，画面变化即尝试与基准帧对齐并追加新行
             while (true)
@@ -159,8 +177,7 @@ public static class ScrollCaptureService
                     // 等用户慢速滚到能与基准重叠的位置，或直接点击左键结束保留已拼好的部分。
                     frame.Bmp.Dispose();
                     if (++missStreak == MissStreakHint)
-                        progress?.Report(new ScrollCaptureProgress(frames, rows.Count,
-                            "未能匹配新画面：请慢速向下滚动，或点击左键结束"));
+                        ReportProgress(frames, "未能匹配新画面：请慢速向下滚动，或点击左键结束");
                     continue;
                 }
                 missStreak = 0;
@@ -182,12 +199,11 @@ public static class ScrollCaptureService
                 frames++;
                 prev.Bmp.Dispose();
                 prev = frame;
-                progress?.Report(new ScrollCaptureProgress(frames, rows.Count,
-                    $"第 {frames} 帧 · 已拼接 {rows.Count} px · 左键结束"));
+                ReportProgress(frames, $"第 {frames} 帧 · 已拼接 {rows.Count} px · 左键结束");
             }
 
             var image = BuildBitmap(rows, region.Width);
-            progress?.Report(new ScrollCaptureProgress(frames, image.Height, message));
+            ReportProgress(frames, message, force: true);
             return new ScrollCaptureResult
             {
                 Image = image,
@@ -537,6 +553,49 @@ public static class ScrollCaptureService
         {
             bmp.UnlockBits(data);
         }
+    }
+
+    /// <summary>
+    /// 从逐行像素抽样生成一张等比缩略图（供滚动过程中实时预览）。
+    /// 目标最大宽度约 200px、最大高度约 320px，按行/列等距抽样，避免每帧重建整张长图。
+    /// </summary>
+    private static Bitmap BuildThumbnail(List<byte[]> rows, int srcWidth)
+    {
+        const int MaxW = 200;
+        const int MaxH = 320;
+        var scale = Math.Min(MaxW / (double)Math.Max(1, srcWidth), MaxH / (double)Math.Max(1, rows.Count));
+        scale = Math.Min(1.0, scale); // 小图不放大
+        var w = Math.Max(1, (int)(srcWidth * scale));
+        var h = Math.Max(1, (int)(rows.Count * scale));
+
+        var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var stride = data.Stride;
+            var rowBytes = srcWidth * 4;
+            for (var y = 0; y < h; y++)
+            {
+                var sy = rows.Count <= 1 ? 0 : Math.Min(rows.Count - 1, y * rows.Count / h);
+                var srcRow = rows[sy];
+                var dest = IntPtr.Add(data.Scan0, y * stride);
+                var line = new byte[w * 4];
+                for (var x = 0; x < w; x++)
+                {
+                    var sx = Math.Min(srcWidth - 1, x * srcWidth / w) * 4;
+                    line[x * 4] = srcRow[sx];
+                    line[x * 4 + 1] = srcRow[sx + 1];
+                    line[x * 4 + 2] = srcRow[sx + 2];
+                    line[x * 4 + 3] = 0xFF;
+                }
+                Marshal.Copy(line, 0, dest, line.Length);
+            }
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+        return bmp;
     }
 
     /// <summary>把逐行像素组装成最终位图</summary>

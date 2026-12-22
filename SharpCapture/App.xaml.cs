@@ -256,7 +256,8 @@ public partial class App : System.Windows.Application
     }
 
     /// <summary>
-    /// 滚动长截图（手动滚动模式）：隐藏遮罩 → 用户用滚轮自己滚动、后台持续拼接 → 点击左键结束并弹出长图预览窗。
+    /// 滚动长截图（手动滚动模式）：隐藏遮罩 → 用户用滚轮自己滚动、后台持续拼接 → 左键或面板按钮结束。
+    /// 期间显示选区外遮罩 + 角落实时预览面板（缩略图 + 复制/保存/贴图/完成/取消）。
     /// 按 Esc（全局键盘钩子）则取消并丢弃本次采集。
     /// </summary>
     private async void OnScrollCaptureRequested(object? sender, ScrollCaptureRequestEventArgs req)
@@ -267,43 +268,88 @@ public partial class App : System.Windows.Application
 
         var region = req.PhysicalRegion;
         var target = ResolveScrollTarget(req.InitialForeground, region);
-        ScrollCaptureHud? hud = null;
+        ScrollLivePanel? panel = null;
+        ScrollSelectionFrame? frame = null;
         var cts = new CancellationTokenSource();
         _scrollCts = cts;
         var control = new ScrollCaptureControl();
         var mouseHook = new GlobalMouseHook();
         mouseHook.LeftButtonDown += () => control.RequestFinish();
+        // 点面板上的按钮时放行给按钮，不当作「左键结束」
+        mouseHook.ShouldIgnoreClick = p => panel?.ContainsPoint(p) == true;
 
+        string? action = null; // 面板按钮选择的结束动作；null 表示普通左键结束
         try
         {
             overlay.Hide();
             await Task.Delay(140); // 等遮罩真正从屏幕消失/系统重绘
 
-            hud = new ScrollCaptureHud();
-            hud.ShowAwayFrom(region);
+            // 选区遮罩：选区外变暗、选区内镂空，边框画在选区外；不会被拍进长图。
+            frame = new ScrollSelectionFrame();
+            frame.ShowAround(region);
+
+            // 角落实时预览面板：避开选区；缩略图 + 功能按钮。
+            panel = new ScrollLivePanel();
+            panel.ActionRequested += tag =>
+            {
+                if (tag == "Cancel") { cts.Cancel(); return; }
+                action = tag;                 // Copy / Save / Pin / Finish
+                control.RequestFinish();      // 结束采集，保留已拼接内容
+            };
+            panel.ShowAwayFrom(region);
 
             mouseHook.Install(); // 左键结束采集（该次点击会被吞掉，不误触被截窗口）
 
-            var progress = new Progress<ScrollCaptureProgress>(p => hud?.SetStatus(p.Message));
+            var progress = new Progress<ScrollCaptureProgress>(p =>
+            {
+                panel?.SetStatus(p.Message, p.Frames, p.TotalHeight);
+                panel?.UpdateThumbnail(p.Thumbnail);
+            });
             var result = await ScrollCaptureService.CaptureAsync(region, target, cts.Token, control, progress);
 
-            try { hud?.Close(); } catch { /* ignore */ }
+            try { panel?.Close(); } catch { /* ignore */ }
+            try { frame?.Close(); } catch { /* ignore */ }
             try { overlay.CloseExternal(); } catch { /* ignore */ }
             _overlay = null;
 
-            var preview = new LongScreenshotPreviewWindow(result.Image, result.Frames, result.Message);
-            preview.Show();
-            preview.Activate();
+            // 按面板选择执行动作；Finish 或普通左键结束都弹出功能齐全的长图预览窗
+            switch (action)
+            {
+                case "Copy":
+                    try
+                    {
+                        System.Windows.Clipboard.SetImage(ScreenCaptureService.ToBitmapSource(result.Image));
+                        result.Image.Dispose();
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Windows.MessageBox.Show("复制到剪贴板失败：" + ex.Message, "锐截",
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                        result.Image.Dispose();
+                    }
+                    break;
+                case "Save":
+                    SaveLongImage(result.Image);
+                    break;
+                case "Pin":
+                    _pinManager?.Create(result.Image, _config?.PinOpacity ?? 0.9);
+                    break;
+                default:
+                    var preview = new LongScreenshotPreviewWindow(result.Image, result.Frames, result.Message);
+                    preview.Show();
+                    preview.Activate();
+                    break;
+            }
         }
         catch (OperationCanceledException)
         {
-            try { hud?.Close(); } catch { /* ignore */ }
+            try { panel?.Close(); } catch { /* ignore */ }
             try { overlay.CloseExternal(); } catch { /* ignore */ }
             _overlay = null;
         }
         catch (Exception ex)
         {
-            try { hud?.Close(); } catch { /* ignore */ }
+            try { panel?.Close(); } catch { /* ignore */ }
             try { overlay.CloseExternal(); } catch { /* ignore */ }
             _overlay = null;
             System.Windows.MessageBox.Show("滚动长截图失败：" + ex.Message, "锐截 SharpCapture",
@@ -311,11 +357,36 @@ public partial class App : System.Windows.Application
         }
         finally
         {
+            try { frame?.Close(); } catch { /* ignore */ }
             mouseHook.Dispose();
             if (ReferenceEquals(_scrollCts, cts)) _scrollCts = null;
             cts.Dispose();
             _scrollCapturing = false;
             UpdateKeyHookInstallState(); // 滚动长截图结束，若未在倒计时则卸载全局钩子
+        }
+    }
+
+    /// <summary>把长图保存为 PNG 文件（保存对话框取消时仍释放位图）</summary>
+    private static void SaveLongImage(System.Drawing.Bitmap bitmap)
+    {
+        try
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Filter = "PNG 图片|*.png",
+                FileName = $"SharpCapture_Long_{DateTime.Now:yyyyMMdd_HHmmss}.png"
+            };
+            if (dlg.ShowDialog() == true)
+                bitmap.Save(dlg.FileName, System.Drawing.Imaging.ImageFormat.Png);
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show("保存失败：" + ex.Message, "锐截",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            try { bitmap.Dispose(); } catch { /* ignore */ }
         }
     }
 

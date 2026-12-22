@@ -21,8 +21,11 @@
             .NET 运行时。安装包读取 bin\Publish\（由 dotnet publish 生成）。 -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <!-- 所有编译与发布统一输出到 bin\Publish，bin 下不再生成 Debug/Release 等多个文件夹。
+         build / publish / clean 都只认这一个目录，安装脚本（SharpCapture.iss）读取的也是它。 -->
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>$(MSBuildProjectDirectory)\bin\Publish\</OutputPath>
     <SelfContained>true</SelfContained>
-    <!-- 发布产物单独放到 bin\Publish，安装脚本只认这个目录，避免与 Debug/Release 构建输出混淆。 -->
     <PublishDir>$(MSBuildProjectDirectory)\bin\Publish\</PublishDir>
     <!-- 只保留英文本地化卫星资源，避免把 10 多种语言的运行时资源打进安装包。 -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

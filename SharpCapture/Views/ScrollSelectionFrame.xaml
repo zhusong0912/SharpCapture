@@ -1,0 +1,27 @@
+<Window x:Class="SharpCapture.Views.ScrollSelectionFrame"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="滚动选区"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Focusable="False"
+        IsHitTestVisible="False"
+        ResizeMode="NoResize"
+        WindowStartupLocation="Manual"
+        Width="400" Height="300">
+    <Grid x:Name="RootGrid">
+        <!-- 选区外暗化：四块矩形围出选区「洞口」，选区内完全镂空露出下方真实窗口。
+             暗化层只在选区外，抓屏只抓选区内部，因此不会被拍进长图。 -->
+        <Rectangle x:Name="DimTop" Fill="#9C000000" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <Rectangle x:Name="DimBottom" Fill="#9C000000" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <Rectangle x:Name="DimLeft" Fill="#9C000000" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <Rectangle x:Name="DimRight" Fill="#9C000000" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <!-- 选区边框：画在选区外沿，2px 亮蓝 -->
+        <Border x:Name="Frame" BorderThickness="2" BorderBrush="#CC4DA3FF" Background="Transparent"
+                HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+    </Grid>
+</Window>
