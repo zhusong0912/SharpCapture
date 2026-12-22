@@ -60,13 +60,13 @@ cd SharpCapture
 dotnet publish SharpCapture/SharpCapture.csproj -c Release -r win-x64
 ```
 
-发布产物位于 `SharpCapture/bin/Publish/`，运行其中的 `SharpCapture.exe` 即可。`csproj` 已固定 `RuntimeIdentifier=win-x64`、`SelfContained=true`，所以产物自带 .NET 8 运行时，无需在目标机安装 .NET；未压缩产物约 200MB 出头。
+发布产物位于 `SharpCapture/bin/Publish/`，运行其中的 `SharpCapture.exe` 即可。`csproj` 已固定 `RuntimeIdentifier=win-x64`、`SelfContained=true`，所以产物自带 .NET 8 运行时，无需在目标机安装 .NET；打包内容未压缩约 228MB（不含首次翻译时才下载的约 1.04GB 本地模型）。
 
 > 说明：如果确实想改回框架依赖以减小体积，可把 `csproj` 中的 `SelfContained` 改为 `false`，此时目标机需要 .NET 8 Desktop Runtime（x64）；项目已设置 `RollForward=Major`，这种模式下只有 .NET 10 的机器也能运行。
 
 ### 打安装包
 
-先用 `dotnet publish SharpCapture/SharpCapture.csproj -c Release -r win-x64` 生成 `SharpCapture/bin/Publish/`，再用 Inno Setup 6 打开 `SharpCapture/SharpCapture.iss`，按 `F9` 编译，安装包输出到仓库上一级目录，文件名形如 `SharpCapture-setup.0.1.4.exe`。由于内含 .NET 运行时，安装包实测约 **69MB**（发布目录未压缩约 207MB，Inno Setup 固实压缩后 68.6MB，已包含 OCR 模型）；远程更新下载量也按这个大小估算。
+先用 `dotnet publish SharpCapture/SharpCapture.csproj -c Release -r win-x64` 生成 `SharpCapture/bin/Publish/`，再用 Inno Setup 6 打开 `SharpCapture/SharpCapture.iss`，按 `F9` 编译，安装包输出到仓库上一级目录，文件名形如 `SharpCapture-setup.0.1.4.exe`。由于内含 .NET 运行时与 OCR 模型，安装包实测约 **83MB**（打包内容未压缩约 228MB，Inno Setup 固实压缩后 83MB；本地翻译模型不随包分发，首次翻译时另行下载）；远程更新下载量也按这个大小估算。
 
 ### 版本号与自动更新
 
