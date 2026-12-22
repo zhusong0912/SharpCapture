@@ -339,7 +339,17 @@ public sealed class TranslateWorkflow : IAsyncDisposable
                 throw new EngineNotReadyException(id, hint);
             }
 
-            await engine.InitializeAsync(progress, ct);
+            try
+            {
+                await engine.InitializeAsync(progress, ct);
+            }
+            catch
+            {
+                // 初始化失败（例如本地模型加载中途抛异常）时释放已分配的原生资源，
+                // 避免 engine 既不进缓存也无人 Dispose 造成内存泄漏
+                try { await engine.DisposeAsync(); } catch { /* 释放失败不掩盖原始异常 */ }
+                throw;
+            }
             _engines[id] = engine;
             return engine;
         }
@@ -371,10 +381,24 @@ public sealed class TranslateWorkflow : IAsyncDisposable
         var result = new List<string>();
         var current = new StringBuilder();
 
-        foreach (var ch in text)
+        for (var i = 0; i < text.Length; i++)
         {
+            var ch = text[i];
             current.Append(ch);
-            if (ch is '\n' or '。' or '！' or '？' or '.' or '!' or '?')
+
+            var isBreak = false;
+            if (ch is '\n' or '。' or '！' or '？')
+            {
+                isBreak = true;
+            }
+            else if (ch is '.' or '!' or '?')
+            {
+                // 西文句末标点仅在其后是空白/行尾时切分：避免把小数 3.14、域名 a.b.com、省略号等切碎
+                var next = i + 1 < text.Length ? text[i + 1] : '\0';
+                isBreak = next == '\0' || char.IsWhiteSpace(next);
+            }
+
+            if (isBreak)
             {
                 var s = current.ToString().Trim();
                 if (s.Length > 0) result.Add(s);

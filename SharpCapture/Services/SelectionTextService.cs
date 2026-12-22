@@ -16,9 +16,10 @@ namespace SharpCapture.Services;
 public static class SelectionTextService
 {
     /// <summary>
-    /// 取当前选中文本。返回 null 表示取词失败或无选中。
+    /// 取当前选中文本（异步版，避免在 UI 线程 Thread.Sleep 阻塞；剪贴板调用仍在 WPF UI 线程上下文继续）。
+    /// 返回 null 表示取词失败或无选中。
     /// </summary>
-    public static string? GetSelectedText()
+    public static async Task<string?> GetSelectedTextAsync()
     {
         // 1. 保存原剪贴板（完整 DataObject，含文本/图片/文件等所有格式）
         System.Windows.Forms.IDataObject? backup = null;
@@ -39,11 +40,11 @@ public static class SelectionTextService
         var selected = string.Empty;
         try
         {
-            // 2. 释放修饰键 + 3. 模拟 Ctrl+C
+            // 2. 释放修饰键 + 3. 模拟 Ctrl+C（用异步延时替代 Thread.Sleep，保持 UI 响应）
             Win32Api.ReleaseModifierKeys();
-            System.Threading.Thread.Sleep(50);
+            await Task.Delay(50);
             Win32Api.SimulateCtrlC();
-            System.Threading.Thread.Sleep(120);
+            await Task.Delay(120);
 
             // 4. 读剪贴板文本
             if (System.Windows.Forms.Clipboard.ContainsText())

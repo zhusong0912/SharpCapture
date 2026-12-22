@@ -14,8 +14,9 @@ namespace SharpCapture.Services.Translation;
 public abstract class OnlineEngineBase : ITranslateEngine
 {
     private static readonly object HttpLock = new();
-    private static HttpClient? _httpWithProxy;
-    private static HttpClient? _httpNoProxy;
+    private static HttpClient? _httpClient;
+    private static bool _cachedUseProxy;
+    private static int _cachedTimeoutSeconds = -1;
 
     public abstract string Id { get; }
     public abstract string DisplayName { get; }
@@ -80,16 +81,18 @@ public abstract class OnlineEngineBase : ITranslateEngine
         return LanguageCatalog.FlipTarget(target, source);
     }
 
-    /// <summary>获取带统一超时与代理设置的 HttpClient（单例复用，避免端口耗尽）</summary>
+    /// <summary>获取带统一超时与代理设置的 HttpClient（按「代理开关 + 超时」缓存，设置改动后自动重建）</summary>
     protected static HttpClient GetHttp()
     {
         lock (HttpLock)
         {
             var useProxy = OnlineConfig.UseSystemProxy;
-            if (useProxy && _httpWithProxy != null) return _httpWithProxy;
-            if (!useProxy && _httpNoProxy != null) return _httpNoProxy;
-
             var seconds = Math.Clamp(OnlineConfig.TimeoutSeconds, 5, 120);
+
+            // 缓存命中需同时满足：代理开关与超时都未变（旧版只看代理开关，改超时需重启才生效）
+            if (_httpClient != null && _cachedUseProxy == useProxy && _cachedTimeoutSeconds == seconds)
+                return _httpClient;
+
             var handler = new HttpClientHandler { UseProxy = useProxy };
             if (useProxy)
             {
@@ -104,7 +107,10 @@ public abstract class OnlineEngineBase : ITranslateEngine
             client.DefaultRequestHeaders.UserAgent.ParseAdd(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 SharpCapture/1.0");
 
-            if (useProxy) _httpWithProxy = client; else _httpNoProxy = client;
+            // 不主动 Dispose 旧 client：可能仍有在途请求引用它，交给 GC 回收，避免设置变更时打断正在进行的翻译
+            _httpClient = client;
+            _cachedUseProxy = useProxy;
+            _cachedTimeoutSeconds = seconds;
             return client;
         }
     }

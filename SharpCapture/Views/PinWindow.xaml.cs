@@ -26,10 +26,14 @@ public partial class PinWindow : Window
         InitializeComponent();
     }
 
-    /// <summary>用截图 Bitmap 创建贴图窗</summary>
+    /// <summary>用截图 Bitmap 创建贴图窗（构造后即释放源位图：ToBitmapSource 已把像素拷入新缓冲）</summary>
     public PinWindow(System.Drawing.Bitmap bitmap, double opacity = 1.0) : this()
     {
-        var source = ScreenCaptureService.ToBitmapSource(bitmap);
+        BitmapSource source;
+        using (bitmap)
+        {
+            source = ScreenCaptureService.ToBitmapSource(bitmap);
+        }
         DisplayImage.Source = source;
         InitSource(source, opacity);
     }

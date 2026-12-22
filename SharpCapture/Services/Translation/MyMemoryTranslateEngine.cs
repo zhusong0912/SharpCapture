@@ -72,7 +72,7 @@ public sealed class MyMemoryTranslateEngine : OnlineEngineBase
         var bytes = 0;
         foreach (var c in text)
         {
-            var size = Encoding.UTF8.GetByteCount(new[] { c });
+            var size = Utf8CharSize(c);
             if (bytes + size > limit && current.Length > 0)
             {
                 result.Add(current.ToString());
@@ -85,4 +85,10 @@ public sealed class MyMemoryTranslateEngine : OnlineEngineBase
         if (current.Length > 0) result.Add(current.ToString());
         return result;
     }
+
+    /// <summary>单个 UTF-16 字符在 UTF-8 中占用的字节数（代理对的两个码元各计 2 字节，合计正好 4 字节）</summary>
+    private static int Utf8CharSize(char c) =>
+        c < 0x80 ? 1 :
+        c < 0x800 ? 2 :
+        (c >= 0xD800 && c <= 0xDFFF) ? 2 : 3;
 }

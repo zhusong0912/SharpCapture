@@ -25,6 +25,7 @@ public partial class App : System.Windows.Application
     // 阶段 02：翻译编排与浮窗管理
     private TranslateWorkflow? _workflow;
     private readonly List<TranslateWindow> _translateWindows = new();
+    private CancellationTokenSource? _translateCts; // 当前在途翻译的取消源
     private bool _isTakingSelection; // 划词取词进行中，防止热键重入
 
     // 滚动长截图
@@ -75,10 +76,10 @@ public partial class App : System.Windows.Application
         // 4. 初始化贴图管理器
         _pinManager = new PinWindowManager();
 
-        // 5. 全局键盘钩子：Ctrl 状态转发给贴图管理器
+        // 5. 全局键盘钩子：仅在需要全局捕获 Esc（倒计时/滚动长截图）时按需安装，
+        //    平时不挂全局键盘钩子，减少常驻开销与被安全软件误报的风险
         _keyboardHook = new GlobalKeyboardHook();
         _keyboardHook.KeyEvent += OnGlobalKeyEvent;
-        _keyboardHook.Install();
 
         // 6. 全局热键
         _hotkeyService = new HotkeyService();
@@ -88,7 +89,7 @@ public partial class App : System.Windows.Application
         // 7. 托盘
         if (_config.ShowTrayIcon)
         {
-            _tray = new TrayService();
+            _tray = new TrayService(_config.Hotkeys);
             _tray.MenuClicked += OnTrayMenuClicked;
         }
 
@@ -115,15 +116,9 @@ public partial class App : System.Windows.Application
         catch { /* 后台检查失败静默忽略，不影响正常使用 */ }
     }
 
-    /// <summary>全局按键：Ctrl 转发给贴图管理器；滚动长截图进行中 Esc 取消</summary>
+    /// <summary>全局按键：滚动长截图/倒计时进行中 Esc 取消（键盘钩子仅在此期间按需安装）</summary>
     private void OnGlobalKeyEvent(int vk, bool pressed)
     {
-        if (vk is GlobalKeyboardHook.VK_CONTROL or GlobalKeyboardHook.VK_LCONTROL or GlobalKeyboardHook.VK_RCONTROL)
-        {
-            _pinManager?.OnCtrlStateChanged(pressed);
-            return;
-        }
-
         if (pressed && vk == 0x1B) // VK_ESCAPE
         {
             if (_scrollCts != null)
@@ -135,6 +130,16 @@ public partial class App : System.Windows.Application
                 try { _countdownCts.Cancel(); } catch { /* ignore */ }
             }
         }
+    }
+
+    /// <summary>按需安装/卸载全局键盘钩子：仅倒计时或滚动长截图进行中需要全局捕获 Esc</summary>
+    private void UpdateKeyHookInstallState()
+    {
+        if (_keyboardHook == null) return;
+        var needed = _countdownWindow != null || _scrollCapturing;
+        // Install 内部幂等（已安装直接返回）；Dispose 幂等卸载
+        if (needed) _keyboardHook.Install();
+        else _keyboardHook.Dispose();
     }
 
     /// <summary>热键触发分发</summary>
@@ -187,6 +192,7 @@ public partial class App : System.Windows.Application
         _countdownCts = cts;
         var win = new CountdownWindow();
         _countdownWindow = win;
+        UpdateKeyHookInstallState(); // 倒计时期间才安装全局 Esc 钩子
         try
         {
             win.ShowCentered();
@@ -205,6 +211,7 @@ public partial class App : System.Windows.Application
             try { win.Close(); } catch { /* ignore */ }
             if (ReferenceEquals(_countdownWindow, win)) _countdownWindow = null;
             if (ReferenceEquals(_countdownCts, cts)) _countdownCts = null;
+            UpdateKeyHookInstallState(); // 倒计时结束，若未在滚动长截图则卸载全局钩子
             cts.Dispose();
         }
 
@@ -256,6 +263,7 @@ public partial class App : System.Windows.Application
     {
         if (sender is not CaptureOverlayWindow overlay || _scrollCapturing) return;
         _scrollCapturing = true;
+        UpdateKeyHookInstallState(); // 滚动长截图期间才安装全局 Esc 钩子
 
         var region = req.PhysicalRegion;
         var target = ResolveScrollTarget(req.InitialForeground, region);
@@ -307,6 +315,7 @@ public partial class App : System.Windows.Application
             if (ReferenceEquals(_scrollCts, cts)) _scrollCts = null;
             cts.Dispose();
             _scrollCapturing = false;
+            UpdateKeyHookInstallState(); // 滚动长截图结束，若未在倒计时则卸载全局钩子
         }
     }
 
@@ -352,6 +361,31 @@ public partial class App : System.Windows.Application
 
     // ==================== 翻译主流程 ====================
 
+    /// <summary>开始一次新的翻译：取消上一次仍在进行的翻译任务，返回本次的取消源（任务结束时须调用 EndTranslation）</summary>
+    private CancellationTokenSource BeginTranslation()
+    {
+        CancelActiveTranslation();
+        var cts = new CancellationTokenSource();
+        _translateCts = cts;
+        return cts;
+    }
+
+    /// <summary>取消当前在途翻译（不在这里 Dispose：由该任务自己的 finally 释放，避免在途代码访问已释放的 CTS）</summary>
+    private void CancelActiveTranslation()
+    {
+        var old = _translateCts;
+        if (old == null) return;
+        _translateCts = null;
+        try { old.Cancel(); } catch { /* 已取消/已释放 */ }
+    }
+
+    /// <summary>结束一次翻译：清空当前引用并释放取消源（无论成功/失败/取消）</summary>
+    private void EndTranslation(CancellationTokenSource cts)
+    {
+        if (ReferenceEquals(_translateCts, cts)) _translateCts = null;
+        try { cts.Dispose(); } catch { /* ignore */ }
+    }
+
     /// <summary>截图翻译：先确保模型就绪，再异步 OCR+翻译，结果显示在浮窗</summary>
     private async Task RunImageTranslateAsync(System.Drawing.Bitmap bitmap)
     {
@@ -364,6 +398,7 @@ public partial class App : System.Windows.Application
 
         var window = CreateTranslateWindow();
         window.SetStatus("准备中…");
+        var cts = BeginTranslation();
 
         try
         {
@@ -374,7 +409,7 @@ public partial class App : System.Windows.Application
             window.PrepareCards(TranslateWorkflow.GetEngineInfos());
             var result = await workflow.TranslateImageAllEnginesAsync(bitmap,
                 _config?.SourceLanguage ?? "auto", _config?.TargetLanguage ?? "zh-CN",
-                itemProgress, progress, sourceProgress);
+                itemProgress, progress, sourceProgress, cts.Token);
 
             if (result.NoTextFound)
                 window.SetStatus("未识别到文字");
@@ -387,12 +422,16 @@ public partial class App : System.Windows.Application
         catch (OperationCanceledException)
         {
             window.SetStatus("已取消");
-            bitmap.Dispose();
         }
         catch (Exception ex)
         {
             window.SetError(ex.Message);
+        }
+        finally
+        {
+            // 无论成功/失败/取消都释放原始截图位图，避免成功路径泄漏 GDI+ Bitmap
             bitmap.Dispose();
+            EndTranslation(cts);
         }
     }
 
@@ -482,6 +521,7 @@ public partial class App : System.Windows.Application
     /// <summary>创建翻译浮窗：单窗口策略，先关闭已有浮窗，避免多开堆积</summary>
     private TranslateWindow CreateTranslateWindow()
     {
+        CancelActiveTranslation(); // 关闭旧窗口前先取消其仍在进行的翻译任务
         foreach (var old in _translateWindows.ToArray())
         {
             try { old.Close(); } catch { /* ignore */ }
@@ -503,6 +543,7 @@ public partial class App : System.Windows.Application
     /// <summary>用翻译窗当前（可能已手动修改的）原文重新翻译，结果回填到同一窗口</summary>
     private async Task RetranslateInWindowAsync(TranslateWindow window, string text)
     {
+        CancellationTokenSource? cts = null;
         try
         {
             if (string.IsNullOrWhiteSpace(text))
@@ -517,17 +558,26 @@ public partial class App : System.Windows.Application
             }
 
             window.SetTranslating();
+            cts = BeginTranslation();
             var progress = new Progress<string>(s => window.SetStatus(s));
             var itemProgress = new Progress<EngineTranslationItem>(item => window.UpdateCard(item));
             var workflow = GetWorkflow();
             window.PrepareCards(TranslateWorkflow.GetEngineInfos());
             await workflow.TranslateTextAllEnginesAsync(text,
-                window.SourceLanguageCode, window.TargetLanguageCode, itemProgress, progress);
+                window.SourceLanguageCode, window.TargetLanguageCode, itemProgress, progress, cts.Token);
             window.SetStatus("翻译完成");
+        }
+        catch (OperationCanceledException)
+        {
+            window.SetHint("已取消");
         }
         catch (Exception ex)
         {
             window.SetError(ex.Message);
+        }
+        finally
+        {
+            if (cts != null) EndTranslation(cts);
         }
     }
 
@@ -541,7 +591,7 @@ public partial class App : System.Windows.Application
         {
             // 热键触发后，先让出焦点给原应用，再模拟 Ctrl+C 取词
             await Task.Delay(150);
-            var selected = SelectionTextService.GetSelectedText();
+            var selected = await SelectionTextService.GetSelectedTextAsync();
             if (string.IsNullOrWhiteSpace(selected))
             {
                 System.Windows.MessageBox.Show("没有取到选中文本。请先用鼠标选中文字，再按 Alt+E。",
@@ -574,6 +624,7 @@ public partial class App : System.Windows.Application
 
         var window = CreateTranslateWindow();
         window.SetStatus("准备中…");
+        var cts = BeginTranslation();
 
         try
         {
@@ -584,12 +635,20 @@ public partial class App : System.Windows.Application
             window.SetSourceTextOnly(text); // 原文已知，先显示再翻译
             await workflow.TranslateTextAllEnginesAsync(text,
                 _config?.SourceLanguage ?? "auto", _config?.TargetLanguage ?? "zh-CN",
-                itemProgress, progress);
+                itemProgress, progress, cts.Token);
             window.SetStatus("翻译完成");
+        }
+        catch (OperationCanceledException)
+        {
+            window.SetStatus("已取消");
         }
         catch (Exception ex)
         {
             window.SetError(ex.Message);
+        }
+        finally
+        {
+            EndTranslation(cts);
         }
     }
 
@@ -663,6 +722,8 @@ public partial class App : System.Windows.Application
                 // 保存即时生效：热键重注册
                 if (_config != null && _hotkeyService != null)
                     _hotkeyService.ReRegisterAll(_config.Hotkeys);
+                if (_config != null)
+                    _tray?.UpdateHotkeyLabels(_config.Hotkeys);
 
                 // 切换/替换过模型：释放旧引擎，下次翻译用新模型重新加载
                 if (window?.ModelChanged == true)
@@ -746,8 +807,16 @@ public partial class App : System.Windows.Application
             var dir = System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SharpCapture");
             System.IO.Directory.CreateDirectory(dir);
+            var logPath = System.IO.Path.Combine(dir, "error.log");
+            // 日志超过 1MB 时轮转为 error.log.old，避免长期运行无限增长
+            try
+            {
+                if (System.IO.File.Exists(logPath) && new System.IO.FileInfo(logPath).Length > 1024 * 1024)
+                    System.IO.File.Move(logPath, logPath + ".old", overwrite: true);
+            }
+            catch { /* 轮转失败不影响本次写入 */ }
             var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {source}: {ex}\n\n";
-            System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "error.log"), line);
+            System.IO.File.AppendAllText(logPath, line);
         }
         catch { /* 日志失败不能再抛异常 */ }
     }
@@ -760,6 +829,7 @@ public partial class App : System.Windows.Application
         try { _keyboardHook?.Dispose(); } catch { }
         try { _tray?.Dispose(); } catch { }
         try { _pinManager?.CloseAll(); } catch { }
+        try { CancelActiveTranslation(); } catch { }
         if (_workflow != null)
         {
             try { _ = _workflow.DisposeAsync(); } catch { }

@@ -12,12 +12,13 @@ public sealed class TrayService : IDisposable
 {
     private readonly NotifyIcon _notifyIcon;
     private readonly System.Drawing.Icon? _appIcon;
+    private readonly Dictionary<string, ToolStripMenuItem> _hotkeyItems = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     /// <summary>菜单点击回调：参数为菜单项标识</summary>
     public event Action<string>? MenuClicked;
 
-    public TrayService()
+    public TrayService(IEnumerable<HotkeyConfig>? hotkeys = null)
     {
         _appIcon = LoadAppIcon();
         _notifyIcon = new NotifyIcon
@@ -31,9 +32,10 @@ public sealed class TrayService : IDisposable
         // 顶部只读显示应用名与当前版本，方便用户确认版本
         menu.Items.Add(new ToolStripMenuItem($"{AppInfo.DisplayName} {AppInfo.VersionText}") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("截图 (Alt+X)", null, (_, _) => MenuClicked?.Invoke("Screenshot"));
-        menu.Items.Add("截图翻译 (Alt+W)", null, (_, _) => MenuClicked?.Invoke("ScreenshotTranslate"));
-        menu.Items.Add("划词翻译 (Alt+E)", null, (_, _) => MenuClicked?.Invoke("ChoiceTranslate"));
+        // 热键标签按当前配置动态生成，改绑后随 UpdateHotkeyLabels 自动刷新
+        menu.Items.Add(CreateHotkeyItem("Screenshot", "截图", hotkeys));
+        menu.Items.Add(CreateHotkeyItem("ScreenshotTranslate", "截图翻译", hotkeys));
+        menu.Items.Add(CreateHotkeyItem("ChoiceTranslate", "划词翻译", hotkeys));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("显示主窗", null, (_, _) => MenuClicked?.Invoke("ShowMain"));
         menu.Items.Add("设置", null, (_, _) => MenuClicked?.Invoke("Settings"));
@@ -44,6 +46,38 @@ public sealed class TrayService : IDisposable
         _notifyIcon.ContextMenuStrip = menu;
         _notifyIcon.DoubleClick += (_, _) => MenuClicked?.Invoke("ShowMain");
         _notifyIcon.BalloonTipClicked += (_, _) => MenuClicked?.Invoke("CheckUpdate");
+    }
+
+    private ToolStripMenuItem CreateHotkeyItem(string action, string title, IEnumerable<HotkeyConfig>? hotkeys)
+    {
+        var item = new ToolStripMenuItem(title, null, (_, _) => MenuClicked?.Invoke(action));
+        _hotkeyItems[action] = item;
+        ApplyHotkeyLabel(item, title, FindDisplay(hotkeys, action));
+        return item;
+    }
+
+    /// <summary>热键改绑后刷新托盘菜单上的热键提示</summary>
+    public void UpdateHotkeyLabels(IEnumerable<HotkeyConfig> hotkeys)
+    {
+        ApplyHotkeyLabelFor("Screenshot", "截图", hotkeys);
+        ApplyHotkeyLabelFor("ScreenshotTranslate", "截图翻译", hotkeys);
+        ApplyHotkeyLabelFor("ChoiceTranslate", "划词翻译", hotkeys);
+    }
+
+    private void ApplyHotkeyLabelFor(string action, string title, IEnumerable<HotkeyConfig> hotkeys)
+    {
+        if (_hotkeyItems.TryGetValue(action, out var item))
+            ApplyHotkeyLabel(item, title, FindDisplay(hotkeys, action));
+    }
+
+    private static string FindDisplay(IEnumerable<HotkeyConfig>? hotkeys, string action) =>
+        hotkeys?.FirstOrDefault(h => h.Action.Equals(action, StringComparison.OrdinalIgnoreCase))?.Display ?? string.Empty;
+
+    private static void ApplyHotkeyLabel(ToolStripMenuItem item, string title, string display)
+    {
+        item.Text = string.IsNullOrWhiteSpace(display) || display == "未设置"
+            ? title
+            : $"{title} ({display})";
     }
 
     /// <summary>启动后台检查发现新版本时弹出托盘气泡，点击气泡打开设置-关于与更新页</summary>

@@ -1,5 +1,8 @@
+using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 
 namespace SharpCapture.Services.Translation;
 
@@ -8,6 +11,12 @@ namespace SharpCapture.Services.Translation;
 /// RapidOcrNet 只自带英文(latin)识别器，中文截图必须额外下载中文识别模型才能识别。
 /// 文件放到 exe 目录的 models\v5\ 下（与 RapidOcrNet 自带模型同目录），下载后用 OcrService 自动优先加载。
 /// 优先 hf-mirror 镜像，失败回退 ModelScope。
+///
+/// 可靠性要点（与 ModelDownloadService 对齐）：
+/// 1) 临时文件带 GUID，避免残留/杀软锁文件导致覆盖失败；
+/// 2) 每个 URL 最多重试 3 次，失败后用 Range 从已下载字节处断点续传；
+/// 3) 独立看门狗：15 秒无新字节就取消本次连接（否则挂起的 ReadAsync 永不返回）；
+/// 4) 12 秒平均速度低于 80KB/s 判定为停滞，交给外层重试/换源；单次连接 10 分钟硬超时。
 /// </summary>
 public sealed class OcrModelDownloadService
 {
@@ -72,6 +81,8 @@ public sealed class OcrModelDownloadService
         }
 
         var dir = GetModelDirectory();
+        TryDeleteOldTempFiles(dir);
+
         var fileCount = Files.Length;
         for (var i = 0; i < fileCount; i++)
         {
@@ -89,69 +100,182 @@ public sealed class OcrModelDownloadService
         int fileIndex, int fileCount,
         IProgress<(int percent, string status)>? progress, CancellationToken ct)
     {
-        var tempPath = destPath + ".download";
+        // 每次下载使用独立临时文件，避免旧版固定名残留被占用/覆盖
+        var tempPath = destPath + ".download." + Guid.NewGuid().ToString("N");
         Exception? lastError = null;
+        var lastOverallPercent = fileIndex * 100 / fileCount;
 
-        foreach (var url in urls)
+        try
         {
-            try
+            for (var urlIndex = 0; urlIndex < urls.Length; urlIndex++)
             {
-                using var response = await HttpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-                response.EnsureSuccessStatusCode();
+                var url = urls[urlIndex];
 
-                var totalBytes = response.Content.Headers.ContentLength ?? 0;
-                await using var src = await response.Content.ReadAsStreamAsync(ct);
-                await using (var dst = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                // 同一个 URL 最多重试 3 次，重试时从已下载字节处续传
+                for (var retry = 1; retry <= 3; retry++)
                 {
-                    var buffer = new byte[81920];
-                    long readTotal = 0;
-                    int lastPercent = -1;
-                    while (true)
-                    {
-                        var read = await src.ReadAsync(buffer, ct);
-                        if (read == 0) break;
-                        await dst.WriteAsync(buffer.AsMemory(0, read), ct);
-                        readTotal += read;
+                    using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    attemptCts.CancelAfter(TimeSpan.FromMinutes(10)); // 单次连接硬上限
 
-                        if (totalBytes > 0)
+                    // 独立看门狗：超过 15 秒没有任何新字节就取消本次连接
+                    long lastTicks = DateTime.UtcNow.Ticks;
+                    using var watchdogCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    var watchdog = Task.Run(async () =>
+                    {
+                        try
                         {
-                            var filePercent = (int)(readTotal * 100 / totalBytes);
-                            if (filePercent != lastPercent && filePercent % 2 == 0)
+                            while (!watchdogCts.IsCancellationRequested)
                             {
-                                lastPercent = filePercent;
-                                var overall = (fileIndex * 100 + filePercent) / fileCount;
-                                progress?.Report((overall, $"{label} {FormatSize(readTotal)} / {FormatSize(totalBytes)}"));
+                                await Task.Delay(1000, watchdogCts.Token);
+                                if (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastTicks) >= TimeSpan.FromSeconds(15).Ticks)
+                                {
+                                    attemptCts.Cancel();
+                                    return;
+                                }
                             }
                         }
+                        catch (OperationCanceledException) { /* 正常结束 */ }
+                    });
+                    void MarkAlive() => Interlocked.Exchange(ref lastTicks, DateTime.UtcNow.Ticks);
+
+                    try
+                    {
+                        var resumeFrom = File.Exists(tempPath) ? new FileInfo(tempPath).Length : 0;
+                        progress?.Report((lastOverallPercent,
+                            $"正在从源 {urlIndex + 1}/{urls.Length} 下载{label}…（第 {retry} 次）"));
+
+                        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                        if (resumeFrom > 0) request.Headers.Range = new RangeHeaderValue(resumeFrom, null);
+
+                        using var response = await HttpClient.SendAsync(
+                            request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+
+                        // 服务器不支持断点续传时，从头下载
+                        if (resumeFrom > 0 && response.StatusCode != HttpStatusCode.PartialContent)
+                        {
+                            TryDeleteFile(tempPath);
+                            resumeFrom = 0;
+                            using var fresh = new HttpRequestMessage(HttpMethod.Get, url);
+                            response.Dispose();
+                            using var response2 = await HttpClient.SendAsync(
+                                fresh, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+                            response2.EnsureSuccessStatusCode();
+                            await StreamToTempAsync(response2, tempPath, resumeFrom, label, fileIndex, fileCount,
+                                progress, MarkAlive, percent => lastOverallPercent = percent, attemptCts.Token);
+                        }
+                        else
+                        {
+                            response.EnsureSuccessStatusCode();
+                            await StreamToTempAsync(response, tempPath, resumeFrom, label, fileIndex, fileCount,
+                                progress, MarkAlive, percent => lastOverallPercent = percent, attemptCts.Token);
+                        }
+
+                        var actual = new FileInfo(tempPath).Length;
+                        if (actual < minSize)
+                        {
+                            TryDeleteFile(tempPath);
+                            lastError = new IOException($"{label}文件不完整（{FormatSize(actual)}）");
+                            continue; // 重试当前 URL
+                        }
+
+                        if (File.Exists(destPath)) TryDeleteFile(destPath);
+                        File.Move(tempPath, destPath);
+                        return;
                     }
-                    await dst.FlushAsync(ct);
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw; // 用户取消：直接向上抛
+                    }
+                    catch (Exception ex)
+                    {
+                        lastError = ex;
+                        progress?.Report((lastOverallPercent, $"{label}下载中断：{ex.Message}；正在重试（{retry}/3）…"));
+                        try { await Task.Delay(1000 * retry, ct); }
+                        catch (OperationCanceledException) { throw; }
+                    }
+                    finally
+                    {
+                        watchdogCts.Cancel();
+                        try { await watchdog; } catch { /* 看门狗已结束 */ }
+                    }
                 }
+            }
 
-                var actual = new FileInfo(tempPath).Length;
-                if (actual < minSize)
+            throw new IOException($"{label}失败：{lastError?.Message}", lastError);
+        }
+        finally
+        {
+            // 失败/取消时清理本次临时文件；成功时已被 Move 走，这里尝试删除是安全的
+            TryDeleteFile(tempPath);
+        }
+    }
+
+    /// <summary>把响应流写入临时文件（支持续传追加），并做低速检测与进度上报。</summary>
+    private static async Task StreamToTempAsync(
+        HttpResponseMessage response, string tempPath, long resumeFrom, string label,
+        int fileIndex, int fileCount,
+        IProgress<(int percent, string status)>? progress,
+        Action markAlive, Action<int> saveOverallPercent, CancellationToken ct)
+    {
+        var contentLength = response.Content.Headers.ContentLength;
+        var totalBytes = resumeFrom + (contentLength ?? 0);
+
+        await using var src = await response.Content.ReadAsStreamAsync(ct);
+        await using var dst = new FileStream(
+            tempPath,
+            resumeFrom > 0 ? FileMode.Append : FileMode.Create,
+            FileAccess.Write, FileShare.None, 81920, useAsync: true);
+
+        var buffer = new byte[81920];
+        long totalRead = resumeFrom;
+        long bytesThisAttempt = 0;
+        var lastPercent = -1;
+        var sw = Stopwatch.StartNew();
+
+        while (true)
+        {
+            var read = await src.ReadAsync(buffer, ct);
+            if (read == 0) break;
+            await dst.WriteAsync(buffer.AsMemory(0, read), ct);
+            totalRead += read;
+            bytesThisAttempt += read;
+            markAlive();
+
+            // 12 秒后平均速度仍低于 80KB/s，判定为停滞，交给外层重试/换源
+            var elapsed = sw.Elapsed.TotalSeconds;
+            if (elapsed >= 12 && bytesThisAttempt / elapsed < 80 * 1024)
+                throw new IOException("下载速度过慢或已停滞");
+
+            if (totalBytes > 0)
+            {
+                var filePercent = (int)(totalRead * 100 / totalBytes);
+                if (filePercent != lastPercent && filePercent % 2 == 0)
                 {
-                    try { File.Delete(tempPath); } catch { /* ignore */ }
-                    lastError = new IOException($"{label}文件不完整（{FormatSize(actual)}）");
-                    continue;
+                    lastPercent = filePercent;
+                    var overall = (fileIndex * 100 + filePercent) / fileCount;
+                    saveOverallPercent(overall);
+                    progress?.Report((overall, $"{label} {FormatSize(totalRead)} / {FormatSize(totalBytes)}"));
                 }
-
-                if (File.Exists(destPath)) File.Delete(destPath);
-                File.Move(tempPath, destPath);
-                return;
-            }
-            catch (OperationCanceledException)
-            {
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { /* ignore */ }
-                throw;
-            }
-            catch (Exception ex)
-            {
-                lastError = ex;
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { /* ignore */ }
             }
         }
+        await dst.FlushAsync(ct);
+    }
 
-        throw new IOException($"{label}失败：{lastError?.Message}", lastError);
+    /// <summary>清理旧版固定名 .download 残留文件；删不掉就忽略</summary>
+    private static void TryDeleteOldTempFiles(string dir)
+    {
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(dir, "*.download"))
+                TryDeleteFile(path);
+        }
+        catch { /* 忽略清理失败 */ }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch { /* 忽略删除失败（可能被占用） */ }
     }
 
     private static string FormatSize(long bytes)

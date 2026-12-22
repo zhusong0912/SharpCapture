@@ -14,6 +14,8 @@ public static class ConfigService
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "SharpCapture");
     private static readonly string ConfigPath = Path.Combine(ConfigDir, "config.json");
+    // 并发保存串行化（设置窗保存与翻译窗关闭写位置可能同时发生）
+    private static readonly object SaveLock = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -34,7 +36,21 @@ public static class ConfigService
             }
             var json = File.ReadAllText(ConfigPath);
             var config = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
-            if (config == null || config.Hotkeys.Count == 0)
+            if (config == null)
+            {
+                var defaultConfig = AppConfig.CreateDefault();
+                Save(defaultConfig);
+                return defaultConfig;
+            }
+            // JSON 里 "Hotkeys": null 时反序列化不会使用属性默认值，这里补回避免后续 NRE
+            config.Hotkeys ??= new();
+            // System.Text.Json 反序列化 Dictionary 会新建默认（大小写敏感）比较器，初始化时的
+            // OrdinalIgnoreCase 会失效；重建为大小写不敏感，避免引擎开关查询受 id 大小写影响
+            var engineEnabled = config.EngineEnabled ?? new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            if (!ReferenceEquals(engineEnabled.Comparer, StringComparer.OrdinalIgnoreCase))
+                engineEnabled = new Dictionary<string, bool>(engineEnabled, StringComparer.OrdinalIgnoreCase);
+            config.EngineEnabled = engineEnabled;
+            if (config.Hotkeys.Count == 0)
             {
                 var defaultConfig = AppConfig.CreateDefault();
                 Save(defaultConfig);
@@ -68,19 +84,37 @@ public static class ConfigService
         }
         catch (Exception)
         {
-            // 配置损坏时回退到默认，保证软件能启动
+            // 配置损坏时回退到默认，保证软件能启动；先把损坏文件备份一份，便于事后恢复/排查
+            BackupCorruptedConfig();
             var defaultConfig = AppConfig.CreateDefault();
             Save(defaultConfig);
             return defaultConfig;
         }
     }
 
-    /// <summary>保存配置</summary>
+    /// <summary>保存配置（原子写：先写临时文件再替换，避免写一半崩溃/断电导致配置损坏）</summary>
     public static void Save(AppConfig config)
     {
-        Directory.CreateDirectory(ConfigDir);
-        var json = JsonSerializer.Serialize(config, JsonOptions);
-        File.WriteAllText(ConfigPath, json);
+        lock (SaveLock)
+        {
+            Directory.CreateDirectory(ConfigDir);
+            var json = JsonSerializer.Serialize(config, JsonOptions);
+            var tmpPath = ConfigPath + ".tmp";
+            File.WriteAllText(tmpPath, json);
+            // File.Move(overwrite:true) 原子替换目标文件
+            File.Move(tmpPath, ConfigPath, overwrite: true);
+        }
+    }
+
+    /// <summary>把损坏/无法解析的原配置备份为 config.json.bak（备份失败忽略，不影响启动）</summary>
+    private static void BackupCorruptedConfig()
+    {
+        try
+        {
+            if (!File.Exists(ConfigPath)) return;
+            File.Copy(ConfigPath, ConfigPath + ".bak", overwrite: true);
+        }
+        catch { /* 备份失败不阻断启动 */ }
     }
 
     /// <summary>获取配置文件路径（供设置面板显示）</summary>
