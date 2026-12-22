@@ -26,3 +26,8 @@ Desktop.ini
 
 # ===== 个人工作资料（WorkBuddy 记忆/日志，不公开） =====
 .workbuddy/
+
+# ===== 本地发布日志与内部资料（不公开） =====
+/0.1.*更新日志.md
+/download-model.ps1
+/讨论截屏翻译软件开发方案.miora
