@@ -28,8 +28,7 @@ public partial class LongScreenshotPreviewWindow : Window
     {
         try
         {
-            System.Windows.Clipboard.SetImage(_source);
-            TxtHint.Text = "已复制到剪贴板";
+            TxtHint.Text = ClipboardHelper.SetImage(_source).FriendlyMessage;
         }
         catch (Exception ex)
         {

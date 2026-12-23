@@ -19,6 +19,9 @@ public sealed class AppConfig
     public string TargetLanguage { get; set; } = "zh-CN";
     public int SpeechRate { get; set; }
 
+    /// <summary>标注粗细：记住用户上次选的值，下次截图不再恢复默认</summary>
+    public int AnnotationThickness { get; set; } = 3;
+
     /// <summary>更新包下载源：auto / github / ghproxy / ghfast</summary>
     public string UpdateDownloadSource { get; set; } = "auto";
 

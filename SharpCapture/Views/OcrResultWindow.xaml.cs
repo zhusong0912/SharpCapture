@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using SharpCapture.Services;
 
 namespace SharpCapture.Views;
 
@@ -61,8 +62,7 @@ public partial class OcrResultWindow : Window
         if (string.IsNullOrWhiteSpace(text)) return;
         try
         {
-            System.Windows.Clipboard.SetText(text);
-            HintText.Text = "已复制到剪贴板";
+            HintText.Text = ClipboardHelper.SetText(text).FriendlyMessage;
         }
         catch (Exception ex)
         {

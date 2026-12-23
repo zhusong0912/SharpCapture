@@ -94,16 +94,26 @@ public partial class CaptureOverlayWindow : Window
     private readonly List<AnnotationAction> _actions = new();
     private readonly List<AnnotationAction> _redoActions = new();
     private AnnotationAction? _preview;
+    private AnnotationAction? _selectedAction; // 当前选中的标注（显示锚点，可拖动调整）
+    private AnchorEditMode _anchorEditMode;
+    private System.Drawing.Point _anchorDragStartPhys;
+    private int _anchorOrigX1, _anchorOrigY1, _anchorOrigX2, _anchorOrigY2;
     private AnnotationTool _currentTool = AnnotationTool.Rect;
     private System.Drawing.Color _currentColor = System.Drawing.Color.FromArgb(255, 242, 45, 45);
     private int _thickness = 3;
+    private bool _updatingThicknessUi;
     private int _numberSeed;
     private bool _drawing;
     private System.Windows.Point _textTargetDip;
 
+    private enum AnchorEditMode
+    {
+        None, Start, End, Move,
+        HandleNW = 10, HandleN, HandleNE, HandleE, HandleSE, HandleS, HandleSW, HandleW
+    }
+
     private Button? _currentToolButton;
     private Button? _currentColorButton;
-    private Button? _currentThicknessButton;
 
     private static readonly string[] ToolTags =
     {
@@ -119,6 +129,8 @@ public partial class CaptureOverlayWindow : Window
         // 文字标注输入框单独开启 IME，保证能输入中文。
         InputMethod.SetIsInputMethodEnabled(this, false);
         InputMethod.SetIsInputMethodEnabled(TextInputBox, true);
+        // 读取上次记住的标注粗细，不每次都恢复默认
+        SetThickness(AppState.Config?.AnnotationThickness ?? 3, persist: false);
     }
 
     // ==================== 阶段一：加载与框选 ====================
@@ -177,6 +189,8 @@ public partial class CaptureOverlayWindow : Window
         _actions.Clear();
         _redoActions.Clear();
         _preview = null;
+        _selectedAction = null;
+        _anchorEditMode = AnchorEditMode.None;
         _drawing = false;
         _isSelecting = true;
         _startDip = p;
@@ -254,6 +268,11 @@ public partial class CaptureOverlayWindow : Window
 
     private void Window_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        // 鼠标悬停工具栏时不要改写窗口级光标，让工具栏自身的箭头/手型/文本光标生效
+        if (!_drawing && _anchorEditMode == AnchorEditMode.None &&
+            IsAncestor(ToolBar, e.OriginalSource as DependencyObject))
+            return;
+
         var p = e.GetPosition(this);
 
         if (_stage == Stage.Editing)
@@ -408,6 +427,8 @@ public partial class CaptureOverlayWindow : Window
         _actions.Clear();
         _redoActions.Clear();
         _preview = null;
+        _selectedAction = null;
+        _anchorEditMode = AnchorEditMode.None;
         _numberSeed = 0;
         _workBitmap?.Dispose();
         _workBitmap = null;
@@ -798,6 +819,8 @@ public partial class CaptureOverlayWindow : Window
         _actions.Clear();
         _redoActions.Clear();
         _preview = null;
+        _selectedAction = null;
+        _anchorEditMode = AnchorEditMode.None;
         _numberSeed = 0;
         _workBitmap?.Dispose();
         var crop = new System.Drawing.Rectangle(phys.X - _physicalBounds.X, phys.Y - _physicalBounds.Y, phys.Width, phys.Height);
@@ -857,8 +880,95 @@ public partial class CaptureOverlayWindow : Window
     private void RenderCurrent()
     {
         if (_workBitmap == null) return;
-        using var composed = AnnotationRenderer.Render(_workBitmap, _actions, _preview);
+        // 锚点只画在编辑预览层；BuildResult() 调用 Render 时不传 selected，最终图片不含锚点
+        using var composed = AnnotationRenderer.Render(_workBitmap, _actions, _preview, _selectedAction);
         EditImage.Source = ScreenCaptureService.ToBitmapSource(composed);
+    }
+
+    /// <summary>选区底图物理像素 → 窗口 DIP 坐标</summary>
+    private System.Windows.Point ToDipFromPhysical(System.Drawing.Point phys)
+    {
+        var w = _workBitmap!.Width;
+        var h = _workBitmap.Height;
+        return new System.Windows.Point(
+            _selTopLeftDip.X + (double)phys.X / w * _selWidthDip,
+            _selTopLeftDip.Y + (double)phys.Y / h * _selHeightDip);
+    }
+
+    /// <summary>命中测试标注的锚点与主体（DIP 容差，与 DPI 无关）</summary>
+    private static AnchorEditMode HitTestAnchor(AnnotationAction a, System.Windows.Point dip,
+        System.Windows.Point startDip, System.Windows.Point endDip)
+    {
+        const double handleRadius = 10;
+        const double lineRadius = 7;
+        if (a.Tool is AnnotationTool.Arrow or AnnotationTool.Line)
+        {
+            if (Distance(dip, startDip) <= handleRadius) return AnchorEditMode.Start;
+            if (Distance(dip, endDip) <= handleRadius) return AnchorEditMode.End;
+            if (DistanceToSegment(dip, startDip, endDip) <= lineRadius) return AnchorEditMode.Move;
+            return AnchorEditMode.None;
+        }
+        if (a.Tool is AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur)
+        {
+            var l = Math.Min(startDip.X, endDip.X);
+            var t = Math.Min(startDip.Y, endDip.Y);
+            var r = Math.Max(startDip.X, endDip.X);
+            var b = Math.Max(startDip.Y, endDip.Y);
+            var mx = (l + r) / 2.0;
+            var my = (t + b) / 2.0;
+            var handles = new[]
+            {
+                new System.Windows.Point(l, t), new System.Windows.Point(mx, t), new System.Windows.Point(r, t),
+                new System.Windows.Point(r, my), new System.Windows.Point(r, b), new System.Windows.Point(mx, b),
+                new System.Windows.Point(l, b), new System.Windows.Point(l, my)
+            };
+            for (var i = 0; i < handles.Length; i++)
+                if (Distance(dip, handles[i]) <= handleRadius) return AnchorEditMode.HandleNW + i;
+            if (dip.X >= l - 2 && dip.X <= r + 2 && dip.Y >= t - 2 && dip.Y <= b + 2)
+                return AnchorEditMode.Move;
+        }
+        return AnchorEditMode.None;
+    }
+
+    private static double Distance(System.Windows.Point a, System.Windows.Point b)
+        => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+
+    private static double DistanceToSegment(System.Windows.Point p, System.Windows.Point a, System.Windows.Point b)
+    {
+        var dx = b.X - a.X;
+        var dy = b.Y - a.Y;
+        var len2 = dx * dx + dy * dy;
+        if (len2 < 1e-6) return Distance(p, a);
+        var t = Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / len2, 0, 1);
+        return Distance(p, new System.Windows.Point(a.X + t * dx, a.Y + t * dy));
+    }
+
+    /// <summary>从后往前找命中的标注（后画的优先）</summary>
+    private (AnnotationAction Action, AnchorEditMode Mode) FindAnchorHit(System.Windows.Point dip)
+    {
+        for (var i = _actions.Count - 1; i >= 0; i--)
+        {
+            var a = _actions[i];
+            var mode = HitTestAnchor(a, dip, ToDipFromPhysical(new System.Drawing.Point(a.X1, a.Y1)),
+                ToDipFromPhysical(new System.Drawing.Point(a.X2, a.Y2)));
+            if (mode != AnchorEditMode.None) return (a, mode);
+        }
+        return (null!, AnchorEditMode.None);
+    }
+
+    private void BeginAnchorEdit(AnnotationAction action, AnchorEditMode mode, System.Drawing.Point phys)
+    {
+        _selectedAction = action;
+        _anchorEditMode = mode;
+        _anchorDragStartPhys = phys;
+        _anchorOrigX1 = action.X1;
+        _anchorOrigY1 = action.Y1;
+        _anchorOrigX2 = action.X2;
+        _anchorOrigY2 = action.Y2;
+        _drawing = false;
+        _preview = null;
+        CaptureMouse();
+        RenderCurrent();
     }
 
     private void HandleEditMouseDown(MouseButtonEventArgs e)
@@ -872,6 +982,30 @@ public partial class CaptureOverlayWindow : Window
             return;
 
         var phys = ToPhysicalPixel(dip);
+
+        // 选择工具，或当前工具为可编辑的标注时：优先命中已有标注的锚点/主体，进入编辑
+        if (_currentTool is AnnotationTool.Select or AnnotationTool.Arrow or AnnotationTool.Line
+            or AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur)
+        {
+            var (hit, mode) = FindAnchorHit(dip);
+            if (hit != null && mode != AnchorEditMode.None)
+            {
+                BeginAnchorEdit(hit, mode, phys);
+                return;
+            }
+            if (_currentTool == AnnotationTool.Select)
+            {
+                if (_selectedAction != null) { _selectedAction = null; RenderCurrent(); }
+                return;
+            }
+            // 未命中已有标注：清掉旧选中，准备画新的
+            if (_selectedAction != null) { _selectedAction = null; RenderCurrent(); }
+        }
+        else if (_selectedAction != null)
+        {
+            _selectedAction = null;
+            RenderCurrent();
+        }
 
         if (_currentTool == AnnotationTool.Number)
         {
@@ -907,8 +1041,105 @@ public partial class CaptureOverlayWindow : Window
 
     private void HandleEditMouseMove(System.Windows.Input.MouseEventArgs e)
     {
+        var dip = e.GetPosition(this);
+        var phys = ToPhysicalPixel(dip);
+
+        // 拖动锚点或整体移动已选中的箭头
+        if (_anchorEditMode != AnchorEditMode.None && _selectedAction != null)
+        {
+            var w = _workBitmap!.Width;
+            var h = _workBitmap.Height;
+            var dx = phys.X - _anchorDragStartPhys.X;
+            var dy = phys.Y - _anchorDragStartPhys.Y;
+            switch (_anchorEditMode)
+            {
+                case AnchorEditMode.Start:
+                    _selectedAction.X1 = Math.Clamp(_anchorOrigX1 + dx, 0, w - 1);
+                    _selectedAction.Y1 = Math.Clamp(_anchorOrigY1 + dy, 0, h - 1);
+                    break;
+                case AnchorEditMode.End:
+                    _selectedAction.X2 = Math.Clamp(_anchorOrigX2 + dx, 0, w - 1);
+                    _selectedAction.Y2 = Math.Clamp(_anchorOrigY2 + dy, 0, h - 1);
+                    break;
+                case AnchorEditMode.Move:
+                    var minX = Math.Min(_anchorOrigX1, _anchorOrigX2);
+                    var maxX = Math.Max(_anchorOrigX1, _anchorOrigX2);
+                    var minY = Math.Min(_anchorOrigY1, _anchorOrigY2);
+                    var maxY = Math.Max(_anchorOrigY1, _anchorOrigY2);
+                    dx = Math.Clamp(dx, -minX, w - 1 - maxX);
+                    dy = Math.Clamp(dy, -minY, h - 1 - maxY);
+                    _selectedAction.X1 = _anchorOrigX1 + dx;
+                    _selectedAction.Y1 = _anchorOrigY1 + dy;
+                    _selectedAction.X2 = _anchorOrigX2 + dx;
+                    _selectedAction.Y2 = _anchorOrigY2 + dy;
+                    break;
+                case >= AnchorEditMode.HandleNW and <= AnchorEditMode.HandleW:
+                {
+                    const int minSize = 4;
+                    var origLeft = Math.Min(_anchorOrigX1, _anchorOrigX2);
+                    var origTop = Math.Min(_anchorOrigY1, _anchorOrigY2);
+                    var origRight = Math.Max(_anchorOrigX1, _anchorOrigX2);
+                    var origBottom = Math.Max(_anchorOrigY1, _anchorOrigY2);
+                    var left = origLeft;
+                    var top = origTop;
+                    var right = origRight;
+                    var bottom = origBottom;
+                    var maxLeft = Math.Max(0, origRight - minSize);
+                    var minRight = Math.Min(w - 1, origLeft + minSize);
+                    var maxTop = Math.Max(0, origBottom - minSize);
+                    var minBottom = Math.Min(h - 1, origTop + minSize);
+                    switch (_anchorEditMode)
+                    {
+                        case AnchorEditMode.HandleNW:
+                            left = Math.Clamp(origLeft + dx, 0, maxLeft);
+                            top = Math.Clamp(origTop + dy, 0, maxTop);
+                            break;
+                        case AnchorEditMode.HandleN:
+                            top = Math.Clamp(origTop + dy, 0, maxTop);
+                            break;
+                        case AnchorEditMode.HandleNE:
+                            right = Math.Clamp(origRight + dx, minRight, w - 1);
+                            top = Math.Clamp(origTop + dy, 0, maxTop);
+                            break;
+                        case AnchorEditMode.HandleE:
+                            right = Math.Clamp(origRight + dx, minRight, w - 1);
+                            break;
+                        case AnchorEditMode.HandleSE:
+                            right = Math.Clamp(origRight + dx, minRight, w - 1);
+                            bottom = Math.Clamp(origBottom + dy, minBottom, h - 1);
+                            break;
+                        case AnchorEditMode.HandleS:
+                            bottom = Math.Clamp(origBottom + dy, minBottom, h - 1);
+                            break;
+                        case AnchorEditMode.HandleSW:
+                            left = Math.Clamp(origLeft + dx, 0, maxLeft);
+                            bottom = Math.Clamp(origBottom + dy, minBottom, h - 1);
+                            break;
+                        case AnchorEditMode.HandleW:
+                            left = Math.Clamp(origLeft + dx, 0, maxLeft);
+                            break;
+                    }
+                    _selectedAction.X1 = left;
+                    _selectedAction.Y1 = top;
+                    _selectedAction.X2 = right;
+                    _selectedAction.Y2 = bottom;
+                    break;
+                }
+            }
+            RenderCurrent();
+            return;
+        }
+
+        // 可编辑工具下给出光标反馈（悬停锚点或主体时提示可拖动）
+        if (!_drawing && _currentTool is AnnotationTool.Select or AnnotationTool.Arrow or AnnotationTool.Line
+            or AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur)
+        {
+            var (_, hit) = FindAnchorHit(dip);
+            Cursor = CursorForAnchor(hit, _currentTool);
+            return;
+        }
+
         if (!_drawing || _preview == null) return;
-        var phys = ToPhysicalPixel(e.GetPosition(this));
         if (_preview.Tool is AnnotationTool.Freehand or AnnotationTool.Highlight)
         {
             var last = _preview.Points.Count > 0 ? _preview.Points[^1] : new System.Drawing.Point(-1, -1);
@@ -923,8 +1154,30 @@ public partial class CaptureOverlayWindow : Window
         RenderCurrent();
     }
 
+    private static System.Windows.Input.Cursor CursorForAnchor(AnchorEditMode mode, AnnotationTool tool)
+    {
+        if (mode == AnchorEditMode.Move) return Cursors.SizeAll;
+        if (mode == AnchorEditMode.None) return tool == AnnotationTool.Select ? Cursors.Arrow : Cursors.Cross;
+        if (mode is AnchorEditMode.Start or AnchorEditMode.End) return Cursors.Cross;
+        return mode switch
+        {
+            AnchorEditMode.HandleNW or AnchorEditMode.HandleSE => Cursors.SizeNWSE,
+            AnchorEditMode.HandleNE or AnchorEditMode.HandleSW => Cursors.SizeNESW,
+            AnchorEditMode.HandleN or AnchorEditMode.HandleS => Cursors.SizeNS,
+            AnchorEditMode.HandleE or AnchorEditMode.HandleW => Cursors.SizeWE,
+            _ => Cursors.Arrow
+        };
+    }
+
     private void HandleEditMouseUp(MouseButtonEventArgs e)
     {
+        if (_anchorEditMode != AnchorEditMode.None)
+        {
+            _anchorEditMode = AnchorEditMode.None;
+            ReleaseMouseCapture();
+            RenderCurrent();
+            return;
+        }
         if (!_drawing) return;
         _drawing = false;
         ReleaseMouseCapture();
@@ -934,7 +1187,13 @@ public partial class CaptureOverlayWindow : Window
                        && Math.Abs(_preview.X2 - _preview.X1) < 2
                        && Math.Abs(_preview.Y2 - _preview.Y1) < 2;
         if (!tooSmall)
+        {
             AddAction(_preview);
+            // 新画的可编辑标注自动选中，立刻显示锚点可直接调整
+            _selectedAction = _preview.Tool is AnnotationTool.Arrow or AnnotationTool.Line
+                or AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur
+                ? _preview : null;
+        }
         _preview = null;
         RenderCurrent();
     }
@@ -990,6 +1249,7 @@ public partial class CaptureOverlayWindow : Window
         {
             _currentTool = tool;
             HighlightToolButton(tag);
+            Cursor = tool == AnnotationTool.Select ? Cursors.Arrow : Cursors.Cross;
         }
     }
 
@@ -1031,17 +1291,93 @@ public partial class CaptureOverlayWindow : Window
         _currentColorButton = btn;
     }
 
-    private void ThicknessButton_Click(object sender, RoutedEventArgs e)
+    private const int MinThickness = 1;
+    private const int MaxThickness = 30;
+
+    /// <summary>统一设置标注粗细并记住用户选择（滑块 / 数字输入 / 下拉共用）</summary>
+    private void SetThickness(int value, bool persist = true)
     {
-        var btn = (Button)sender;
-        if (int.TryParse(btn.Tag?.ToString(), out var thickness))
+        value = Math.Clamp(value, MinThickness, MaxThickness);
+        _thickness = value;
+        // InitializeComponent 期间 Slider 的 Minimum 变更会提前触发 ValueChanged，
+        // 此时后面的 ComboBox 还没创建完，直接访问会 NRE 导致整个截图窗口启动失败。
+        if (ThicknessSlider == null || ThicknessBox == null || ThicknessList == null) return;
+        _updatingThicknessUi = true;
+        ThicknessSlider.Value = value;
+        ThicknessBox.Text = value.ToString();
+        _updatingThicknessUi = false;
+        // 已有选中的标注时，粗细跟着实时变化（锚点也按比例重绘）
+        if (_selectedAction != null && _selectedAction.Thickness != value)
         {
-            _thickness = thickness;
-            if (_currentThicknessButton != null)
-                _currentThicknessButton.Background = System.Windows.Media.Brushes.Transparent;
-            btn.Background = SelectHighlight;
-            _currentThicknessButton = btn;
+            _selectedAction.Thickness = value;
+            RenderCurrent();
         }
+        if (!persist) return;
+        var cfg = AppState.Config ?? ConfigService.Load();
+        cfg.AnnotationThickness = value;
+        AppState.Config = cfg;
+        ConfigService.Save(cfg);
+    }
+
+    private void CommitThicknessText()
+    {
+        if (int.TryParse(ThicknessBox.Text.Trim(), out var value))
+            SetThickness(value);
+        else
+            ThicknessBox.Text = _thickness.ToString();
+    }
+
+    private void ThicknessSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingThicknessUi) return;
+        SetThickness((int)Math.Round(e.NewValue));
+    }
+
+    private void ThicknessBox_GotFocus(object sender, RoutedEventArgs e)
+    {
+        ThicknessBox.SelectAll();
+    }
+
+    private void ThicknessBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_updatingThicknessUi) return;
+        CommitThicknessText();
+    }
+
+    private void ThicknessBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            CommitThicknessText();
+            ThicknessPopup.IsOpen = false;
+        }
+        // Esc 不拦截：交给窗口级处理，保证截图时按 Esc 能正常退出
+    }
+
+    private void ThicknessDropBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ThicknessPopup.IsOpen = true;
+        ThicknessList.SelectedItem = null;
+        foreach (var item in ThicknessList.Items)
+        {
+            if (item is System.Windows.Controls.ListBoxItem li &&
+                li.Content?.ToString() == _thickness.ToString())
+            {
+                ThicknessList.SelectedItem = li;
+                break;
+            }
+        }
+    }
+
+    private void ThicknessList_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_updatingThicknessUi || ThicknessList.SelectedItem == null) return;
+        var text = ThicknessList.SelectedItem is System.Windows.Controls.ListBoxItem item
+            ? item.Content?.ToString() : ThicknessList.SelectedItem.ToString();
+        if (int.TryParse(text, out var value))
+            SetThickness(value);
+        ThicknessPopup.IsOpen = false;
     }
 
     private void TextInputBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -1075,6 +1411,7 @@ public partial class CaptureOverlayWindow : Window
         var last = _actions[^1];
         _actions.RemoveAt(_actions.Count - 1);
         _redoActions.Add(last);
+        if (ReferenceEquals(_selectedAction, last)) _selectedAction = null;
         if (last.Tool == AnnotationTool.Number) ResyncNumberSeed();
         RenderCurrent();
     }
@@ -1157,16 +1494,22 @@ public partial class CaptureOverlayWindow : Window
 
     private void CopyToClipboardAndFinish()
     {
+        ClipboardWriteResult? result = null;
+        Exception? error = null;
         try
         {
             using var bmp = BuildResult();
-            System.Windows.Clipboard.SetImage(ScreenCaptureService.ToBitmapSource(bmp));
-            Finish();
+            result = ClipboardHelper.SetImage(bmp);
         }
         catch (Exception ex)
         {
-            WinMessageBox.Show("复制到剪贴板失败：" + ex.Message, "锐截", WinButton.OK, WinImage.Error);
+            error = ex;
         }
+        Finish(); // 无论复制结果如何，遮罩都要关闭
+        if (error != null)
+            WinMessageBox.Show("复制到剪贴板失败：" + error.Message, "锐截", WinButton.OK, WinImage.Error);
+        else if (result != null && !result.Success)
+            WinMessageBox.Show(result.FriendlyMessage, "锐截", WinButton.OK, WinImage.Information);
     }
 
     private System.Drawing.Bitmap BuildResult()
@@ -1214,6 +1557,9 @@ public partial class CaptureOverlayWindow : Window
 
         // 正在文字输入：除 Esc 外不响应窗口级快捷键（避免把输入的字符当作工具键/触发滚动长截图）
         if (TextInputBox.Visibility == Visibility.Visible && TextInputBox.IsKeyboardFocusWithin)
+            return;
+        // 正在输入/选择粗细数字：数字键不能被当成工具快捷键（Esc 已在上面优先处理）
+        if (ThicknessBox.IsKeyboardFocusWithin || ThicknessPopup.IsOpen)
             return;
 
         if (_stage == Stage.Selecting)
@@ -1302,6 +1648,25 @@ public partial class CaptureOverlayWindow : Window
         else if (e.Key == Key.S && ctrl)
         {
             ActionButton_Click(SaveButtonProxy(), new RoutedEventArgs());
+        }
+        else if (e.Key == Key.Delete && _selectedAction != null)
+        {
+            // 删除当前选中的标注（箭头/直线/矩形/椭圆/马赛克/模糊），可撤销
+            e.Handled = true;
+            var idx = _actions.IndexOf(_selectedAction);
+            if (idx >= 0)
+            {
+                _actions.RemoveAt(idx);
+                _redoActions.Add(_selectedAction);
+                if (_selectedAction.Tool == AnnotationTool.Number) ResyncNumberSeed();
+            }
+            _selectedAction = null;
+            _anchorEditMode = AnchorEditMode.None;
+            RenderCurrent();
+        }
+        else if (e.Key == Key.V)
+        {
+            ActivateTool("Select");
         }
         else if (e.Key == Key.D0)
         {

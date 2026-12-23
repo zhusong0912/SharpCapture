@@ -318,13 +318,18 @@ public partial class App : System.Windows.Application
                 case "Copy":
                     try
                     {
-                        System.Windows.Clipboard.SetImage(ScreenCaptureService.ToBitmapSource(result.Image));
-                        result.Image.Dispose();
+                        var copyResult = ClipboardHelper.SetImage(result.Image);
+                        if (!copyResult.Success)
+                            System.Windows.MessageBox.Show(copyResult.FriendlyMessage, "锐截",
+                                MessageBoxButton.OK, MessageBoxImage.Information);
                     }
                     catch (Exception ex)
                     {
                         System.Windows.MessageBox.Show("复制到剪贴板失败：" + ex.Message, "锐截",
                             MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                    finally
+                    {
                         result.Image.Dispose();
                     }
                     break;
@@ -549,10 +554,12 @@ public partial class App : System.Windows.Application
                     {
                         try
                         {
-                            System.Windows.Clipboard.SetText(result.Text);
+                            var copyResult = ClipboardHelper.SetText(result.Text);
                             window.SetStatus(result.HasChineseModel
-                                ? $"识别完成 · {result.Text.Length} 字 · 已复制到剪贴板"
-                                : "识别完成（当前为英文识别器）· 已复制到剪贴板");
+                                ? $"识别完成 · {result.Text.Length} 字{(copyResult.Success ? " · 已复制到剪贴板" : "")}"
+                                : "识别完成（当前为英文识别器）" + (copyResult.Success ? " · 已复制到剪贴板" : ""));
+                            if (!copyResult.Success)
+                                window.SetHint(copyResult.FriendlyMessage);
                         }
                         catch (Exception copyEx)
                         {

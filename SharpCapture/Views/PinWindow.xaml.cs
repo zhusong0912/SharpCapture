@@ -131,7 +131,7 @@ public partial class PinWindow : Window
         {
             if (DisplayImage.Source is BitmapSource bs)
             {
-                System.Windows.Clipboard.SetImage(bs);
+                ClipboardHelper.SetImage(bs);
             }
         }
         catch

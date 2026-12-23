@@ -8,7 +8,7 @@ namespace SharpCapture.Services;
 /// <summary>标注工具类型</summary>
 public enum AnnotationTool
 {
-    None, Rect, Ellipse, Line, Arrow, Freehand, Text, Number, Mosaic, Highlight, Blur
+    None, Select, Rect, Ellipse, Line, Arrow, Freehand, Text, Number, Mosaic, Highlight, Blur
 }
 
 /// <summary>
@@ -35,7 +35,9 @@ public sealed class AnnotationAction
 /// </summary>
 public static class AnnotationRenderer
 {
-    public static Bitmap Render(Bitmap baseBitmap, IReadOnlyList<AnnotationAction> actions, AnnotationAction? preview = null)
+    /// <summary>绘制选中标注的锚点（仅编辑预览，不写进最终图片）</summary>
+    public static Bitmap Render(Bitmap baseBitmap, IReadOnlyList<AnnotationAction> actions,
+        AnnotationAction? preview = null, AnnotationAction? selected = null)
     {
         var result = (Bitmap)baseBitmap.Clone();
         using (var g = Graphics.FromImage(result))
@@ -46,8 +48,56 @@ public static class AnnotationRenderer
                 DrawOne(g, result, a);
             if (preview != null)
                 DrawOne(g, result, preview);
+            if (selected != null)
+                DrawSelectionHandles(g, selected);
         }
         return result;
+    }
+
+    /// <summary>
+    /// 选中标注的控制点（仅编辑预览，不进最终图）：
+    /// 箭头/直线显示两端锚点；矩形/椭圆/马赛克/模糊显示四角 + 四边中点共 8 个控制点。
+    /// </summary>
+    private static void DrawSelectionHandles(Graphics g, AnnotationAction a)
+    {
+        var scale = Math.Clamp(a.Thickness / 3f, 1f, 2f);
+        var r = 4.5f * scale;
+        using var border = new Pen(Color.FromArgb(255, 0, 140, 255), 2f * scale);
+        using var halo = new Pen(Color.FromArgb(160, 0, 180, 255), 1.5f * scale) { DashStyle = DashStyle.Dash };
+
+        IEnumerable<PointF> handles;
+        if (a.Tool is AnnotationTool.Arrow or AnnotationTool.Line)
+        {
+            g.DrawLine(halo, a.X1, a.Y1, a.X2, a.Y2);
+            handles = new[] { new PointF(a.X1, a.Y1), new PointF(a.X2, a.Y2) };
+        }
+        else if (a.Tool is AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur)
+        {
+            var rect = NormRect(a);
+            if (a.Tool == AnnotationTool.Ellipse)
+                g.DrawEllipse(halo, rect);
+            else
+                g.DrawRectangle(halo, rect);
+            var l = rect.Left;
+            var t = rect.Top;
+            var rr = rect.Right;
+            var b = rect.Bottom;
+            var mx = (l + rr) / 2f;
+            var my = (t + b) / 2f;
+            handles = new[]
+            {
+                new PointF(l, t), new PointF(mx, t), new PointF(rr, t),
+                new PointF(rr, my), new PointF(rr, b), new PointF(mx, b),
+                new PointF(l, b), new PointF(l, my)
+            };
+        }
+        else return;
+
+        foreach (var pt in handles)
+        {
+            g.FillEllipse(Brushes.White, pt.X - r, pt.Y - r, r * 2, r * 2);
+            g.DrawEllipse(border, pt.X - r, pt.Y - r, r * 2, r * 2);
+        }
     }
 
     private static void DrawOne(Graphics g, Bitmap canvas, AnnotationAction a)

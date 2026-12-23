@@ -351,8 +351,8 @@ public partial class TranslateWindow : Window
         if (string.IsNullOrWhiteSpace(text)) return;
         try
         {
-            System.Windows.Clipboard.SetText(text);
-            HintText.Text = okHint;
+            var result = ClipboardHelper.SetText(text);
+            HintText.Text = result.Success ? okHint : result.FriendlyMessage;
         }
         catch (System.Exception ex)
         {
