@@ -1,0 +1,118 @@
+<local:SettingsPageBase x:Class="SharpCapture.Views.Settings.EnginesPage"
+                   xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                   xmlns:local="clr-namespace:SharpCapture.Views.Settings">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,8,0">
+            <TextBlock Text="翻译引擎" Style="{StaticResource PageTitle}"/>
+            <TextBlock Text="开启的引擎会并行翻译并对比结果；本地模型离线可用，在线接口免下载" Style="{StaticResource PageSubtitle}"/>
+
+            <Border x:Name="CardEngines" Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="268"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                        <TextBlock Text="引擎开关（至少开启一个）" FontSize="12" FontWeight="SemiBold" Foreground="#FF555A61" Margin="0,0,0,10"/>
+                        <Border x:Name="RowMicrosoft" Style="{StaticResource EngineRow}" Tag="Microsoft" MouseLeftButtonUp="EngineRow_Click">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Border Width="26" Height="26" CornerRadius="7" Background="#FFE8F3FF" Margin="0,0,10,0">
+                                    <TextBlock Text="M" FontSize="14" FontWeight="Bold" Foreground="#FF0A6FE8" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Grid.Column="1" Text="微软翻译（免费）" FontSize="13" Foreground="#FF33373D" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="SwMicrosoft" Grid.Column="2" Style="{StaticResource ToggleSwitch}" Tag="Microsoft" Click="EngineToggle_Click"/>
+                            </Grid>
+                        </Border>
+                        <Border x:Name="RowBilibili" Style="{StaticResource EngineRow}" Tag="Bilibili" MouseLeftButtonUp="EngineRow_Click">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Border Width="26" Height="26" CornerRadius="7" Background="#FFE8F3FF" Margin="0,0,10,0">
+                                    <TextBlock Text="B" FontSize="14" FontWeight="Bold" Foreground="#FF00A1D6" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Grid.Column="1" Text="B站翻译（免费）" FontSize="13" Foreground="#FF33373D" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="SwBilibili" Grid.Column="2" Style="{StaticResource ToggleSwitch}" Tag="Bilibili" Click="EngineToggle_Click"/>
+                            </Grid>
+                        </Border>
+                        <Border x:Name="RowMyMemory" Style="{StaticResource EngineRow}" Tag="MyMemory" MouseLeftButtonUp="EngineRow_Click">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Border Width="26" Height="26" CornerRadius="7" Background="#FFEFEAFB" Margin="0,0,10,0">
+                                    <TextBlock Text="M" FontSize="14" FontWeight="Bold" Foreground="#FF7742D9" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Grid.Column="1" Text="MyMemory 翻译（免费）" FontSize="13" Foreground="#FF33373D" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="SwMyMemory" Grid.Column="2" Style="{StaticResource ToggleSwitch}" Tag="MyMemory" Click="EngineToggle_Click"/>
+                            </Grid>
+                        </Border>
+                        <Border x:Name="RowGoogle" Style="{StaticResource EngineRow}" Tag="Google" MouseLeftButtonUp="EngineRow_Click">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Border Width="26" Height="26" CornerRadius="7" Background="#FFFFF3F0" Margin="0,0,10,0">
+                                    <TextBlock Text="G" FontSize="14" FontWeight="Bold" Foreground="#FFE04B36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Grid.Column="1" Text="谷歌翻译（免费）" FontSize="13" Foreground="#FF33373D" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="SwGoogle" Grid.Column="2" Style="{StaticResource ToggleSwitch}" Tag="Google" Click="EngineToggle_Click"/>
+                            </Grid>
+                        </Border>
+                        <Border x:Name="RowOpenAi" Style="{StaticResource EngineRow}" Tag="OpenAiCompatible" MouseLeftButtonUp="EngineRow_Click">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Border Width="26" Height="26" CornerRadius="7" Background="#FFEFEAFB" Margin="0,0,10,0">
+                                    <TextBlock Text="AI" FontSize="11" FontWeight="Bold" Foreground="#FF7742D9" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Grid.Column="1" Text="自定义 OpenAI 接口" FontSize="13" Foreground="#FF33373D" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="SwOpenAi" Grid.Column="2" Style="{StaticResource ToggleSwitch}" Tag="OpenAiCompatible" Click="EngineToggle_Click"/>
+                            </Grid>
+                        </Border>
+                        <Border x:Name="RowQwen" Style="{StaticResource EngineRow}" Tag="QwenGguf" MouseLeftButtonUp="EngineRow_Click">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Border Width="26" Height="26" CornerRadius="7" Background="#FFE9F6EF" Margin="0,0,10,0">
+                                    <TextBlock Text="Q" FontSize="14" FontWeight="Bold" Foreground="#FF1A9A5A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Grid.Column="1" Text="Qwen2.5 本地模型" FontSize="13" Foreground="#FF33373D" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="SwQwen" Grid.Column="2" Style="{StaticResource ToggleSwitch}" Tag="QwenGguf" Click="EngineToggle_Click"/>
+                            </Grid>
+                        </Border>
+                        <TextBlock Text="全部关闭时无法翻译；开关改动即时生效。" FontSize="11" Foreground="#FF9A9EA5" TextWrapping="Wrap" Margin="2,6,0,0"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                        <TextBlock x:Name="TxtEngineTitle" FontSize="15" FontWeight="SemiBold" Foreground="#FF1F2329" Margin="0,2,0,8"/>
+                        <TextBlock x:Name="TxtEngineHint" FontSize="12" Foreground="#FF9A9EA5" TextWrapping="Wrap" LineHeight="18"/>
+
+                        <StackPanel x:Name="OpenAiPanel" Visibility="Collapsed" Margin="0,14,0,0">
+                            <TextBlock Text="接口地址" FontSize="12" Foreground="#FF888D94" Margin="0,0,0,4"/>
+                            <TextBox x:Name="TxtOpenAiBaseUrl" Style="{StaticResource InputBox}" ToolTip="例如 https://open.bigmodel.cn/api/paas/v4"/>
+                            <TextBlock Text="API Key" FontSize="12" Foreground="#FF888D94" Margin="0,10,0,4"/>
+                            <PasswordBox x:Name="TxtOpenAiApiKey" FontSize="12" Height="30" Padding="8,4" VerticalContentAlignment="Center"
+                                         Background="#FFF7F8FA" BorderBrush="#FFE1E5EA" BorderThickness="1"/>
+                            <TextBlock Text="模型名" FontSize="12" Foreground="#FF888D94" Margin="0,10,0,4"/>
+                            <TextBox x:Name="TxtOpenAiModel" Style="{StaticResource InputBox}" ToolTip="例如 glm-4-flash / deepseek-chat / gpt-4o-mini"/>
+                            <TextBlock Text="示例：智谱 https://open.bigmodel.cn/api/paas/v4（glm-4-flash）；DeepSeek https://api.deepseek.com（deepseek-chat）"
+                                       FontSize="11" Foreground="#FF9A9EA5" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        </StackPanel>
+
+                        <StackPanel x:Name="LocalSummaryPanel" Visibility="Collapsed" Margin="0,14,0,0">
+                            <TextBlock x:Name="TxtLocalSummary" FontSize="12" Foreground="#FF555A61" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <Button Content="前往本地模型页下载 / 更换…" Style="{StaticResource SecondaryBtn}" HorizontalAlignment="Left" Click="GoLocalModel_Click"/>
+                        </StackPanel>
+
+                        <StackPanel x:Name="OnlineNetworkPanel" Visibility="Collapsed" Margin="0,14,0,0">
+                            <TextBlock Text="在线引擎共用的系统代理与请求超时在「高级与诊断 → 网络」配置。"
+                                       FontSize="12" Foreground="#FF555A61" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <Button Content="前往网络设置…" Style="{StaticResource SecondaryBtn}" HorizontalAlignment="Left" Click="GoAdvanced_Click"/>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                            <Button x:Name="BtnTestEngine" Content="测试翻译" Style="{StaticResource PrimaryBtn}" Click="BtnTestEngine_Click"/>
+                            <TextBlock x:Name="TxtTestResult" FontSize="12" Foreground="#FF666B72" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</local:SettingsPageBase>

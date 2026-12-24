@@ -520,9 +520,9 @@ public partial class App : System.Windows.Application
             if (!new OcrModelDownloadService().IsReady())
             {
                 System.Windows.MessageBox.Show(
-                    "还没有安装中文 OCR 识别模型（约 16MB）。\n\n请在接下来的「设置 → 翻译模型」页点击「下载中文 OCR 模型」，下载完成后关闭设置即可继续识别。",
+                    "还没有安装中文 OCR 识别模型（约 16MB）。\n\n请在接下来的「设置 → 文字识别（OCR）」页点击「下载中文 OCR 模型」，下载完成后关闭设置即可继续识别。",
                     "文字识别", MessageBoxButton.OK, MessageBoxImage.Information);
-                var settings = OpenSettings(openModelPage: true);
+                var settings = OpenSettings(openPageKey: "ocr");
                 settings.ShowDialog();
                 if (settings.ModelChanged) InvalidateWorkflow();
                 if (!new OcrModelDownloadService().IsReady())
@@ -748,13 +748,13 @@ public partial class App : System.Windows.Application
         {
             try
             {
-                var window = OpenSettings(openModelPage: true, autoDownload: true);
+                var window = OpenSettings(openPageKey: "ocr", autoDownload: true);
                 window.ShowDialog();
                 if (window.ModelChanged) InvalidateWorkflow();
                 if (!new OcrModelDownloadService().IsReady())
                 {
                     System.Windows.MessageBox.Show(
-                        "还没有安装中文 OCR 识别模型，无法识别截图中的文字。\n\n请在「设置 → 翻译引擎」页下载中文 OCR 模型后再试。",
+                        "还没有安装中文 OCR 识别模型，无法识别截图中的文字。\n\n请在「设置 → 文字识别（OCR）」页下载中文 OCR 模型后再试。",
                         "锐截 SharpCapture", MessageBoxButton.OK, MessageBoxImage.Information);
                     return Task.FromResult(false);
                 }
@@ -790,7 +790,8 @@ public partial class App : System.Windows.Application
 
     /// <summary>打开设置窗口。onSaved 回调在用户保存时重新注册热键，即时生效。</summary>
     private SettingsWindow OpenSettings(bool openModelPage = false, bool autoDownload = false,
-        bool openAboutPage = false, bool autoCheckUpdate = false)
+        bool openAboutPage = false, bool autoCheckUpdate = false,
+        string? openPageKey = null, string? openAnchor = null)
     {
         SettingsWindow? window = null;
         window = new SettingsWindow(
@@ -801,19 +802,48 @@ public partial class App : System.Windows.Application
                 if (_config != null && _hotkeyService != null)
                     _hotkeyService.ReRegisterAll(_config.Hotkeys);
                 if (_config != null)
+                {
+                    // 托盘图标显示开关即时生效（关闭托盘后仍可通过主窗口或重新启动恢复）
+                    if (_config.ShowTrayIcon && _tray == null)
+                    {
+                        _tray = new TrayService(_config.Hotkeys);
+                        _tray.MenuClicked += OnTrayMenuClicked;
+                    }
+                    else if (!_config.ShowTrayIcon && _tray != null)
+                    {
+                        try { _tray.Dispose(); } catch { /* ignore */ }
+                        _tray = null;
+                    }
                     _tray?.UpdateHotkeyLabels(_config.Hotkeys);
+                }
 
-                // 切换/替换过模型：释放旧引擎，下次翻译用新模型重新加载
+                // 切换/替换过模型或识别语言：释放旧引擎，下次翻译用新模型重新加载
                 if (window?.ModelChanged == true)
                     InvalidateWorkflow();
             },
             openModelPage: openModelPage,
             autoDownload: autoDownload,
             openAboutPage: openAboutPage,
-            autoCheckUpdate: autoCheckUpdate);
+            autoCheckUpdate: autoCheckUpdate,
+            openPageKey: openPageKey,
+            openAnchor: openAnchor);
         // 不设 Owner：MainWindow 隐藏，设为 Owner 会导致对话框不显示或被压在后面。
         // 设置窗口不置顶（Topmost=False），避免按热键测试时挡住截图遮罩；ShowDialog 打开时会自动激活。
         return window;
+    }
+
+    /// <summary>供主窗口按钮等外部入口打开设置指定页（支持 help#锚点）</summary>
+    public void OpenSettingsPage(string pageKey, string? anchor = null)
+    {
+        try
+        {
+            OpenSettings(openPageKey: pageKey, openAnchor: anchor).ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show("打开窗口失败：" + ex.Message, "锐截 SharpCapture",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void OnHotkeyConflict(string message)
@@ -856,6 +886,9 @@ public partial class App : System.Windows.Application
                             MessageBoxButton.OK, MessageBoxImage.Error);
                     }
                 });
+                break;
+            case "Help":
+                _ = Dispatcher.InvokeAsync(() => OpenSettingsPage("help", "quick-start"));
                 break;
             case "CheckUpdate":
                 _ = Dispatcher.InvokeAsync(() =>

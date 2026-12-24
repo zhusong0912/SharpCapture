@@ -1,0 +1,222 @@
+<local:SettingsPageBase x:Class="SharpCapture.Views.Settings.HelpPage"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:local="clr-namespace:SharpCapture.Views.Settings">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="182"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- 左侧固定目录 -->
+        <Border Grid.Column="0" Background="#FFF1F3F6" BorderBrush="#FFE4E7EC" BorderThickness="1" CornerRadius="10"
+                Margin="0,0,16,0" Padding="10,12">
+            <StackPanel>
+                <TextBlock Text="目录" FontSize="13" FontWeight="SemiBold" Foreground="#FF1F2329" Margin="4,0,0,10"/>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <Button Content="1. 快速上手" Tag="quick-start" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="2. 截图与标注" Tag="screenshot" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="3. 滚动长截图" Tag="scroll-capture" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="4. 贴图" Tag="pin" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="5. 文字识别（OCR）" Tag="ocr" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="6. 翻译与朗读" Tag="translate-help" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="7. 本地模型说明" Tag="models" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="8. 在线引擎与网络" Tag="online-network" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="9. 热键与改绑" Tag="hotkeys-help" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="10. 常见问题 FAQ" Tag="faq" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="11. 故障排查" Tag="troubleshooting" Style="{StaticResource LinkBtn}" Margin="4,0,0,10" Click="Toc_Click"/>
+                        <Button Content="12. 版本与更新" Tag="release-update" Style="{StaticResource LinkBtn}" Margin="4,0,0,4" Click="Toc_Click"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+
+        <!-- 右侧内容区 -->
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,8,0">
+                <TextBlock Text="帮助与使用说明" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="这里集中放使用方法、模型说明与常见问题；本页只读，不会修改任何设置。" Style="{StaticResource PageSubtitle}"/>
+
+                <Border x:Name="SecQuickStart" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="1. 快速上手" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            <Run FontWeight="SemiBold" Text="启动与托盘："/>软件启动后常驻系统托盘（右下角图标）。右键托盘图标可截图、截图翻译、划词翻译、打开设置、检查更新或退出；双击图标显示主窗口。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            <Run FontWeight="SemiBold" Text="默认热键："/>Alt+X 截图、Alt+W 截屏翻译、Alt+S 文本识别、Alt+E 划词翻译、Alt+Q 输入翻译。都可以在「热键」页修改。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            <Run FontWeight="SemiBold" Text="基本流程："/>按 Alt+X → 拖动框选区域（或单击某窗口选中整个窗口）→ 拖动边框/控制点微调 → 在工具栏画箭头、打码、写文字 → Enter 或 Ctrl+C 复制，Ctrl+S 保存，也可点「贴图」「文字识别」或「翻译」。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            <Run FontWeight="SemiBold" Text="开机自启说明："/>开启「开机自动启动」后，登录 Windows 会直接在后台启动（不弹主窗），只写入当前用户的注册表 Run 项，不需要管理员权限。
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecScreenshot" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="2. 截图与标注" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            <Run FontWeight="SemiBold" Text="三个阶段："/>① 框选（拖动鼠标或单击窗口自动选中）→ ② 调整（拖动选区边缘、8 个控制点或选区内部移动）→ ③ 标注。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            <Run FontWeight="SemiBold" Text="工具一览："/>选择（V）、矩形（1）、椭圆（2）、直线（3）、箭头（4）、画笔（5）、文字（6）、序号（7）、马赛克（8）、高亮（9）、模糊（0）。画完的箭头/直线/矩形/椭圆可拖锚点改大小、拖主体移动；选中后按 Delete 删除，调滑块或数字框可实时改选中项粗细。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            <Run FontWeight="SemiBold" Text="常用快捷键："/>Enter 复制并结束，Ctrl+C 复制，Ctrl+S 保存文件，Ctrl+Z / Ctrl+Y 撤销/重做，L 进入滚动长截图，O 识别图中文字，Esc 取消截图。
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecScroll" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="3. 滚动长截图" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            先框选一块足够高的区域（建议高度 ≥ 200 像素），按 L 或点工具栏滚动图标开始。软件不会替你自动滚屏：请用鼠标滚轮慢慢向下滚动网页/文档，旁边预览面板会实时显示缩略图、已拼帧数和总高度。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            滚到底后按鼠标左键结束（这次点击会被软件接管，不会点到被截的网页按钮）；按 Esc 取消并丢弃本次长图。固定不动的侧栏/导航列会自动识别，避免重复拼接。
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecPin" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="4. 贴图" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            截图工具栏点「贴图」（图钉图标）可把当前图片钉在屏幕最前面，方便对照抄写或核对数据。贴图上按住可拖动位置，滚轮可缩放大小，右键菜单可调透明度/关闭；在「常规 → 贴图」可设默认透明度。
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecOcr" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="5. 文字识别（OCR）" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            截屏翻译要先把图里的文字「读」出来再翻译。软件自带英文/数字识别器（无需下载）；识别中文需下载约 16MB 的 PP-OCRv5 中文识别模型，安装后可准确识别中英文截图。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            未安装中文模型时，中文截图可能识别为空或乱码——这不是故障，到「文字识别（OCR）」页点「下载中文 OCR 模型」即可。识别结果窗支持全选、复制、朗读与翻译。
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecTranslate" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="6. 翻译与朗读" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,0,0,6">
+                            <Run FontWeight="SemiBold" Text="各引擎特点："/>本地 Qwen2.5（离线、隐私不出本机、需 1.04GB 模型）；微软翻译（免费、国内直连、Edge 端点）；B站翻译（免费、免密钥、质量较好）；MyMemory（免费公开 API、约 5000 字符/天额度）；谷歌翻译（免费、国内需代理，默认关闭）；自定义 OpenAI 接口（兼容智谱/DeepSeek/OpenAI，需自填 Key）。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,0,0,6">
+                            开启的多个引擎会并行翻译并并排显示结果，方便挑选最通顺的一条；某个引擎失败不影响其他引擎出结果。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            <Run FontWeight="SemiBold" Text="朗读："/>翻译窗口里每条译文和原文都有朗读按钮，使用 Windows 内置语音（无需联网）。语速在「翻译（语言与朗读）」页调节；某语言找不到对应语音包时会自动回退系统默认语音。
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecModels" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="7. 本地模型说明" Style="{StaticResource CardTitle}"/>
+                        <TextBlock FontSize="12" Foreground="#FF555A61" TextWrapping="Wrap" LineHeight="19">
+                            <Run FontWeight="SemiBold" Foreground="#FF1F2329" Text="格式："/>只支持单文件 GGUF（.gguf）模型，且需带对话/指令模板的 Instruct / Chat 版（如 Qwen2.5-Instruct、Qwen3、Llama 3.x Instruct、Gemma 2/3-it 等）。不支持 .bin、.safetensors、.onnx、PyTorch 权重或 LoRA 补丁；base 预训练版翻译效果差，不建议。
+                        </TextBlock>
+                        <TextBlock FontSize="12" Foreground="#FF555A61" TextWrapping="Wrap" LineHeight="19" Margin="0,8,0,0">
+                            <Run FontWeight="SemiBold" Foreground="#FF1F2329" Text="推荐："/>Qwen2.5-1.5B-Instruct Q4_K_M（约 1.04GB，纯 CPU 也流畅，即在线下载的默认模型）。想更高质量可选同系列 3B / 7B / 14B 的 GGUF 量化版，优先选 Q4_K_M（体积与质量平衡；Q8_0 / FP16 更大更慢）。量化文件通常命名为 xxx-Q4_K_M.gguf。
+                        </TextBlock>
+                        <TextBlock FontSize="12" Foreground="#FF555A61" TextWrapping="Wrap" LineHeight="19" Margin="0,8,0,0">
+                            <Run FontWeight="SemiBold" Foreground="#FF1F2329" Text="获取渠道："/>在 HuggingFace（国内可用 hf-mirror.com）或 ModelScope（魔搭）搜索「模型名 GGUF」，进入仓库后在 Files 中下载单个 *.gguf 文件即可。
+                        </TextBlock>
+                        <TextBlock FontSize="12" Foreground="#FF555A61" TextWrapping="Wrap" LineHeight="19" Margin="0,8,0,0">
+                            <Run FontWeight="SemiBold" Foreground="#FF1F2329" Text="安装："/>下载完成后到「本地模型」页点「选择本地模型…」，选中该 .gguf 文件；如果文件不在本软件的 Models 目录，会自动复制到 Models 目录并立即启用，无需重启。模型越大占用内存越多、翻译越慢，建议先用 1.5B～3B 试用。
+                        </TextBlock>
+                        <TextBlock FontSize="12" Foreground="#FF555A61" TextWrapping="Wrap" LineHeight="19" Margin="0,8,0,0">
+                            <Run FontWeight="SemiBold" Foreground="#FF1F2329" Text="内存与速度："/>模型加载后闲置约 5 分钟会自动从内存卸载（闲置内存从约 1.2GB 降到约 200MB），下次翻译再自动加载；上下文长度默认 1024，足以容纳单句翻译 prompt 与译文。本地模型完全离线工作，译文不会发送到任何服务器。
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecOnline" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="8. 在线引擎与网络" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            所有在线引擎共用的「跟随系统代理」和「请求超时（秒）」统一放在「高级与诊断 → 网络」里设置。谷歌翻译在国内通常需开启系统代理才能访问。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            数据去向提示：使用微软 / B站 / MyMemory / 谷歌 / OpenAI 兼容接口翻译时，待翻译文本会发送到对应服务商的服务器。如果处理的是敏感或涉密内容，请改用本地 Qwen2.5 离线模型。
+                        </TextBlock>
+                        <Button Content="前往网络设置…" Style="{StaticResource LinkBtn}" Margin="0,8,0,0" Click="GoNetwork_Click"/>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecHotkey" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="9. 热键一览与改绑方法" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            默认绑定：Alt+X 截图；Alt+W 文本翻译；Alt+E 划词翻译；Alt+Q 输入翻译；Alt+S 文本识别。延时截图、截图复制/保存/贴图、滚动截图等默认未绑定，可在「热键」页自行设置。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            改绑方法：打开「热键」页 → 点某一行右侧按键胶囊 → 按下新组合键（需含 Ctrl/Alt/Shift/Win 至少一个修饰键）。Backspace 或 Delete 清除，Esc 取消。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            热键被占用（如被微信、QQ、显卡驱动或其他截图软件抢先注册）时，系统会提示热键冲突；换一个组合键即可，不必与别的软件抢同一热键。
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecFaq" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="10. 常见问题 FAQ" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,0,0,6">
+                            <Run FontWeight="SemiBold" Text="划词翻译取不到文字？"/>部分软件（如某些 PDF 阅读器、游戏或受保护窗口）不暴露选中文字；请改用「截图翻译」框选文字区域，或改用输入翻译。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,0,0,6">
+                            <Run FontWeight="SemiBold" Text="中文截图识别不出来？"/>通常是还没安装中文 OCR 模型（软件只自带英文识别器）。到「文字识别（OCR）」页下载中文模型（约 16MB）后再试。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,0,0,6">
+                            <Run FontWeight="SemiBold" Text="模型下载慢或失败？"/>模型会从镜像站拉取，网络波动时多试几次，或到 HuggingFace 镜像（hf-mirror.com）/魔搭手动下载 .gguf 后用「选择本地模型…」导入。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,0,0,6">
+                            <Run FontWeight="SemiBold" Text="热键按了没反应？"/>先看热键是否与其他软件冲突；若刚改过配置，点设置窗「保存并关闭」（或直接关掉设置窗）会自动重注册热键。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,0,0,6">
+                            <Run FontWeight="SemiBold" Text="更新安装后版本号没变？"/>确认旧程序已完全退出（托盘图标右键「退出」）再安装；安装后重新打开软件，在「关于与更新」查看版本号。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            <Run FontWeight="SemiBold" Text="杀毒软件误报？"/>自包含单文件和全局鼠标/键盘钩子容易被启发式扫描关注。软件开源无后门，可把安装目录加入杀软信任区，或到 GitHub 查看源码。
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecTrouble" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="11. 故障排查" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            程序异常会写入 %APPDATA%\SharpCapture\error.log（超过 1MB 自动轮转为 error.log.old）。配置文件损坏时软件会自动备份为 config.json.bak 并恢复默认配置启动。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            反馈问题时建议附上：当前版本号（见「关于与更新」）、问题复现步骤、error.log 末尾报错段落，或到 GitHub Issues 提交。
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SecRelease" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="12. 版本与更新" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Style="{StaticResource CardDesc}">
+                            程序启动后会在后台静默检查 GitHub Releases 最新版本，发现新版本时通过托盘气泡提示；也可在「关于与更新」页手动点「检查更新」。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            下载源可选自动 / GitHub 直连 / ghproxy / ghfast：自动模式优先直连 GitHub，速度过慢或失败时自动切换国内镜像。
+                        </TextBlock>
+                        <Button Content="前往「关于与更新」…" Style="{StaticResource LinkBtn}" Margin="0,8,0,0" Click="GoAbout_Click"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</local:SettingsPageBase>

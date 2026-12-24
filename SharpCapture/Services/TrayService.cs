@@ -39,6 +39,7 @@ public sealed class TrayService : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("显示主窗", null, (_, _) => MenuClicked?.Invoke("ShowMain"));
         menu.Items.Add("设置", null, (_, _) => MenuClicked?.Invoke("Settings"));
+        menu.Items.Add("使用说明", null, (_, _) => MenuClicked?.Invoke("Help"));
         menu.Items.Add("检查更新", null, (_, _) => MenuClicked?.Invoke("CheckUpdate"));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => MenuClicked?.Invoke("Exit"));

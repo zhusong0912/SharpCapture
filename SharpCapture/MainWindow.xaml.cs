@@ -26,4 +26,14 @@ public partial class MainWindow : Window
         Hide();
         (System.Windows.Application.Current as App)?.StartCapture();
     }
+
+    private void HelpButton_Click(object sender, RoutedEventArgs e)
+    {
+        (System.Windows.Application.Current as App)?.OpenSettingsPage("help", "quick-start");
+    }
+
+    private void SettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        (System.Windows.Application.Current as App)?.OpenSettingsPage("general");
+    }
 }

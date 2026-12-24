@@ -1,0 +1,62 @@
+<local:SettingsPageBase x:Class="SharpCapture.Views.Settings.LocalModelPage"
+                      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                      xmlns:local="clr-namespace:SharpCapture.Views.Settings">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,8,0">
+            <TextBlock Text="本地模型" Style="{StaticResource PageTitle}"/>
+            <TextBlock Text="管理离线翻译用的 GGUF 本地模型（中文识别模型请在「文字识别（OCR）」页管理）" Style="{StaticResource PageSubtitle}"/>
+
+            <Border x:Name="GgufCard" Style="{StaticResource Card}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <TextBlock Text="状态：" FontSize="14" Foreground="#FF666B72"/>
+                        <TextBlock x:Name="TxtModelStatus" Text="检查中…" FontSize="14" FontWeight="Medium" Foreground="#FF33373D"/>
+                    </StackPanel>
+
+                    <TextBlock Text="当前模型文件" FontSize="12" Foreground="#FF888D94" Margin="0,0,0,6"/>
+                    <TextBox x:Name="TxtModelPath" Style="{StaticResource PathBox}" Margin="0,0,0,14"/>
+
+                    <StackPanel x:Name="ProgressPanel" Visibility="Collapsed" Margin="0,0,0,12">
+                        <ProgressBar x:Name="PbDownload" Height="10" Minimum="0" Maximum="100" Value="0"/>
+                        <TextBlock x:Name="TxtDownloadStatus" Text="" FontSize="12" Foreground="#FF666B72" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+
+                    <WrapPanel>
+                        <Button x:Name="BtnDownload" Content="下载模型（约 1.04GB）" Style="{StaticResource PrimaryBtn}" Margin="0,0,10,6" Click="BtnDownload_Click"/>
+                        <Button x:Name="BtnChoose" Content="选择本地模型…" Style="{StaticResource SecondaryBtn}" Margin="0,0,10,6" Click="BtnChooseModel_Click"/>
+                        <Button x:Name="BtnCancel" Content="取消" Style="{StaticResource NeutralBtn}" Width="80" Margin="0,0,10,6" Visibility="Collapsed" Click="BtnCancel_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="CardParams" Style="{StaticResource Card}">
+                <StackPanel>
+                    <Expander x:Name="ExpParams" Header="高级推理参数（一般保持默认即可）" Style="{StaticResource ExpanderCard}">
+                        <StackPanel Margin="0,4,0,0">
+                            <local:SettingRow Title="线程数" Description="0 表示自动（按 CPU 核心数分配），一般保持 0。">
+                                <TextBox x:Name="TxtThreadCount" Style="{StaticResource InputBox}" Width="120"/>
+                            </local:SettingRow>
+                            <local:SettingRow Title="上下文长度" Description="范围 512～1024；当前默认 1024 为内存优化值，改小可省内存。">
+                                <TextBox x:Name="TxtContextSize" Style="{StaticResource InputBox}" Width="120"/>
+                            </local:SettingRow>
+                            <local:SettingRow Title="GPU 层数" Description="纯 CPU 环境请保持 0；无独立显卡不要调高。">
+                                <TextBox x:Name="TxtGpuLayerCount" Style="{StaticResource InputBox}" Width="120"/>
+                            </local:SettingRow>
+                            <TextBlock x:Name="TxtParamError" FontSize="12" Foreground="#FFD4380D" TextWrapping="Wrap" Visibility="Collapsed"/>
+                        </StackPanel>
+                    </Expander>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="模型说明" Style="{StaticResource CardTitle}"/>
+                    <TextBlock Text="支持单文件 GGUF（.gguf）Instruct / Chat 版模型；默认 Qwen2.5-1.5B 纯 CPU 可用，闲置 5 分钟自动卸载释放内存。"
+                               FontSize="12" Foreground="#FF555A61" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <Button Content="查看模型使用说明（格式 / 推荐 / 下载渠道 / 导入步骤）" Style="{StaticResource LinkBtn}" Click="OpenModelHelp_Click"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</local:SettingsPageBase>
