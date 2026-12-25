@@ -670,8 +670,8 @@ public partial class App : System.Windows.Application
 
         try
         {
-            // 热键触发后，先让出焦点给原应用，再模拟 Ctrl+C 取词
-            await Task.Delay(150);
+            // 热键是系统级 RegisterHotKey，原应用始终保有焦点，只需短暂等待修饰键松开即可取词
+            await Task.Delay(30);
             var selected = await SelectionTextService.GetSelectedTextAsync();
             if (string.IsNullOrWhiteSpace(selected))
             {

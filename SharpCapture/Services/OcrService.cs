@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using RapidOcrNet;
 using SkiaSharp;
 
@@ -13,6 +14,34 @@ namespace SharpCapture.Services;
 /// </summary>
 public sealed class OcrService : IDisposable
 {
+    /// <summary>调试输出总开关：写 %APPDATA%\SharpCapture\ocr_debug\ 下的日志与画框图</summary>
+    private const bool EnableDebugOutput = true;
+    private const int MaxDebugImages = 8;
+    private const long MaxDebugLogBytes = 1024 * 1024;
+    private static readonly SKSamplingOptions DebugSampling = new(SKCubicResampler.Mitchell);
+
+    /// <summary>
+    /// 针对截图小字/长英文串（如 URL）调优的识别参数：
+    /// - UnClipRatio 从 Default 的 1.6 降到 1.2（关键）：外扩过大会让裁剪行含大量背景白边，
+    ///   CRNN 统一缩放到高 48 后文字变矮，细笔画字母（d/b/v/x/t）被 CTC 吞掉导致少字；
+    ///   实测 4 个真实掉字样本由 0/4 提升到 4/4。
+    /// - ImgResize 从 Default 的 1024 提到 2048，避免较大选区缩放过度导致小字漏检；
+    /// - 保留 Default 的 Padding=50 与 DBNet 检测阈值（实测减小 Padding、
+    ///   放宽 BoxScoreThresh/BoxThresh 或做 2× 放大都会让窄条小图/长 URL 漏检或碎裂）；
+    /// - 关闭 180° 角度分类，截图文字均为正向，避免细长英文条误旋转；
+    /// - TextScore 置 0 让所有候选块都返回，由本类按 EffectiveTextScore 过滤，
+    ///   这样调试日志能记录“因置信度低被丢掉”的块，便于定位少字根因。
+    /// </summary>
+    private static readonly RapidOcrOptions OcrOptions = RapidOcrOptions.Default with
+    {
+        ImgResize = 2048,
+        UnClipRatio = 1.2f,
+        TextScore = 0f,
+        DoAngle = false,
+    };
+
+    private const float EffectiveTextScore = 0.3f;
+
     private RapidOcr? _ocr;
     private bool _initialized;
     private readonly string _language;
@@ -64,8 +93,110 @@ public sealed class OcrService : IDisposable
             throw new InvalidOperationException("OCR 服务未初始化。");
 
         using var skBitmap = ToSkBitmap(bitmap);
-        var result = _ocr.Detect(skBitmap, RapidOcrOptions.Default);
-        return new OcrResult(result.StrRes);
+        var result = _ocr.Detect(skBitmap, OcrOptions);
+        var lines = BuildAcceptedLines(result, out var dropped);
+        if (EnableDebugOutput)
+            WriteDebugOutput(skBitmap, result, lines, dropped);
+        return new OcrResult(string.Join(Environment.NewLine, lines));
+    }
+
+    /// <summary>按 EffectiveTextScore 过滤候选块，与 RapidOcrNet 内置过滤规则保持一致。</summary>
+    private static List<string> BuildAcceptedLines(RapidOcrNet.OcrResult result, out List<string> dropped)
+    {
+        var lines = new List<string>();
+        dropped = new List<string>();
+        foreach (var block in result.TextBlocks)
+        {
+            if (string.IsNullOrWhiteSpace(block.Text)) continue;
+            var avg = block.CharScores is { Length: > 0 } scores ? scores.Average() : 1f;
+            if (avg < EffectiveTextScore)
+            {
+                dropped.Add($"\"{block.Text}\" avg={avg:F2}");
+                continue;
+            }
+            lines.Add(block.Text);
+        }
+        return lines;
+    }
+
+    /// <summary>
+    /// 调试输出：记录每个候选块的文本框、置信度与文本，并把检测框画回原图。
+    /// 用于区分“检测漏框”和“框到了但识别/阈值过滤丢字”；任何失败都不影响识别主流程。
+    /// </summary>
+    private static void WriteDebugOutput(
+        SKBitmap image, RapidOcrNet.OcrResult result, List<string> accepted,
+        List<string> dropped)
+    {
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "SharpCapture", "ocr_debug");
+            Directory.CreateDirectory(dir);
+
+            var sb = new StringBuilder();
+            sb.AppendLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] 输入 {image.Width}x{image.Height} " +
+                          $"UnClip={OcrOptions.UnClipRatio:F1} ImgResize={OcrOptions.ImgResize} " +
+                          $"候选块 {result.TextBlocks.Length}，保留 {accepted.Count}，阈值过滤 {dropped.Count}");
+            for (var i = 0; i < result.TextBlocks.Length; i++)
+            {
+                var b = result.TextBlocks[i];
+                var avg = b.CharScores is { Length: > 0 } s ? s.Average() : 1f;
+                var min = b.CharScores is { Length: > 0 } s2 ? s2.Min() : 1f;
+                var p = b.BoxPoints;
+                var box = p.Length == 4 ? $"({p[0].X},{p[0].Y})-({p[2].X},{p[2].Y})" : "n/a";
+                var status = avg < EffectiveTextScore ? "DROPPED" : "KEPT   ";
+                sb.AppendLine($"  #{i} [{status}] box={box} boxScore={b.BoxScore:F2} " +
+                              $"avg={avg:F2} min={min:F2} chars={b.Chars?.Length ?? 0} text=\"{b.Text}\"");
+            }
+            foreach (var d in dropped) sb.AppendLine($"  过滤: {d}");
+            sb.AppendLine($"  结果: {string.Join(" | ", accepted)}");
+
+            var logPath = Path.Combine(dir, "ocr_debug.log");
+            TryRotate(logPath, MaxDebugLogBytes);
+            File.AppendAllText(logPath, sb.ToString(), Encoding.UTF8);
+
+            // 画框调试图：红框=保留，橙框=被置信度过滤，一眼看出少字发生在哪一步
+            var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
+            var pngPath = Path.Combine(dir, $"ocr_{stamp}.png");
+            using (var debugBmp = new SKBitmap(image.Info))
+            using (var canvas = new SKCanvas(debugBmp))
+            using (var img = SKImage.FromBitmap(image))
+            {
+                canvas.DrawImage(img, 0, 0, DebugSampling);
+                using var paint = new SKPaint { IsStroke = true, StrokeWidth = 2 };
+                foreach (var b in result.TextBlocks)
+                {
+                    var p = b.BoxPoints;
+                    if (p.Length < 4) continue;
+                    paint.Color = (b.CharScores is { Length: > 0 } s && s.Average() < EffectiveTextScore)
+                        ? SKColors.Orange : SKColors.Red;
+                    for (var i = 0; i < 4; i++)
+                        canvas.DrawLine(p[i], p[(i + 1) % 4], paint);
+                }
+                using var fs = File.Create(pngPath);
+                debugBmp.Encode(fs, SKEncodedImageFormat.Png, 90);
+            }
+
+            // 只保留最近 8 张调试图，避免长期使用堆积磁盘
+            foreach (var old in Directory.GetFiles(dir, "ocr_*.png")
+                         .OrderByDescending(File.GetLastWriteTimeUtc)
+                         .Skip(MaxDebugImages))
+            {
+                try { File.Delete(old); } catch { /* 清理失败不影响识别 */ }
+            }
+        }
+        catch { /* 调试输出失败绝不能影响 OCR 主流程 */ }
+    }
+
+    private static void TryRotate(string path, long maxBytes)
+    {
+        try
+        {
+            if (File.Exists(path) && new FileInfo(path).Length > maxBytes)
+                File.Move(path, path + ".old", overwrite: true);
+        }
+        catch { /* 轮转失败不影响写入 */ }
     }
 
     private static SKBitmap ToSkBitmap(Bitmap src)

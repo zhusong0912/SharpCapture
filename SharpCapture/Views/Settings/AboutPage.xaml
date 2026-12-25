@@ -16,8 +16,25 @@
                     <WrapPanel>
                         <Button Content="GitHub 仓库" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,6" Click="BtnOpenRepo_Click"/>
                         <Button Content="打开发布页面" Style="{StaticResource NeutralBtn}" Margin="0,0,8,6" Click="BtnOpenReleases_Click"/>
+                        <Button Content="Gitee 国内镜像" Style="{StaticResource NeutralBtn}" Margin="0,0,8,6" Click="BtnOpenGiteeReleases_Click"/>
                         <Button Content="使用说明" Style="{StaticResource LinkBtn}" VerticalAlignment="Center" Margin="4,0,0,6" Click="OpenHelp_Click"/>
                     </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="交流群" Style="{StaticResource CardTitle}"/>
+                    <TextBlock Text="锐截 SharpCapture 交流群" FontSize="13" FontWeight="Medium" Foreground="#FF1F2329"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <TextBlock Text="QQ 群号：" FontSize="12" Foreground="#FF6B727C" VerticalAlignment="Center"/>
+                        <TextBlock Text="1131803037" FontSize="13" FontWeight="SemiBold" Foreground="#FF1F2329" VerticalAlignment="Center"/>
+                        <Button Content="复制群号" Style="{StaticResource LinkBtn}" Margin="12,0,0,0" Click="CopyGroupNumber_Click"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button Content="加入群聊" Style="{StaticResource SecondaryBtn}" Click="OpenQqGroup_Click"/>
+                    </StackPanel>
+                    <TextBlock x:Name="TxtQqGroupHint" FontSize="11" Foreground="#FF1A9A5A" Margin="0,6,0,0"/>
                 </StackPanel>
             </Border>
 
@@ -35,11 +52,12 @@
                         <ComboBox x:Name="CmbUpdateSource" Width="160" Height="28" FontSize="12"
                                   SelectedValuePath="Tag" VerticalContentAlignment="Center">
                             <ComboBoxItem Content="自动（推荐）" Tag="auto"/>
+                            <ComboBoxItem Content="Gitee 国内源" Tag="gitee"/>
                             <ComboBoxItem Content="GitHub 直连" Tag="github"/>
                             <ComboBoxItem Content="ghproxy 镜像" Tag="ghproxy"/>
                             <ComboBoxItem Content="ghfast 镜像" Tag="ghfast"/>
                         </ComboBox>
-                        <TextBlock Text="自动模式会在直连速度过慢时切换镜像" FontSize="11" Foreground="#FFA8ADB5" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                        <TextBlock Text="自动模式优先国内 Gitee，失败时回退 GitHub 及镜像" FontSize="11" Foreground="#FFA8ADB5" VerticalAlignment="Center" Margin="10,0,0,0"/>
                     </StackPanel>
 
                     <StackPanel x:Name="UpdateDownloadPanel" Visibility="Collapsed" Margin="0,12,0,0">
@@ -70,7 +88,7 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Text="更新说明" FontSize="13" FontWeight="SemiBold" Foreground="#FF1F2329" Margin="0,0,0,6"/>
-                    <TextBlock Text="后台会自动检查新版本并通过托盘气泡提醒；手动检查支持国内镜像下载源。" FontSize="12" Foreground="#FF9A9EA5" TextWrapping="Wrap"/>
+                    <TextBlock Text="后台会自动检查新版本并通过托盘气泡提醒；默认优先国内 Gitee 源，GitHub 保留为备用与历史发布存档。" FontSize="12" Foreground="#FF9A9EA5" TextWrapping="Wrap"/>
                     <Button Content="查看版本与更新详细说明" Style="{StaticResource LinkBtn}" Margin="0,6,0,0" Click="OpenUpdateHelp_Click"/>
                     <TextBlock x:Name="TxtUpdateRepo" FontSize="11" Foreground="#FFB0B5BC" TextWrapping="Wrap" Margin="0,8,0,0"/>
                 </StackPanel>

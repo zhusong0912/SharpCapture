@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace SharpCapture.Services;
 
-/// <summary>一次远程更新的信息（来自 GitHub Releases latest）</summary>
+/// <summary>一次远程更新的信息（来自 Gitee / GitHub Releases latest）</summary>
 public sealed class UpdateInfo
 {
     public required Version Version { get; init; }
@@ -16,6 +16,7 @@ public sealed class UpdateInfo
     public string Title { get; init; } = "";
     public string ReleaseNotes { get; init; } = "";
     public string ReleaseUrl { get; init; } = "";
+    public string SourceName { get; init; } = "";
     public string? AssetName { get; init; }
     public string? DownloadUrl { get; init; }
     public long AssetSize { get; init; }
@@ -38,8 +39,8 @@ public sealed class UpdateCheckResult
 }
 
 /// <summary>
-/// 远程更新服务：读取 GitHub Releases 最新版本、比较版本号、下载安装包并启动安装。
-/// 不依赖第三方库；网络受限时下载会自动尝试 GitHub 镜像。
+/// 远程更新服务：双源（国内 Gitee 优先、GitHub 备用）读取最新版本、比较版本号、
+/// 下载安装包并启动安装。不依赖第三方库；下载时按用户选择尝试 Gitee / GitHub / 镜像。
 /// </summary>
 public static class UpdateService
 {
@@ -53,107 +54,161 @@ public static class UpdateService
         return client;
     }
 
-    /// <summary>检查 GitHub 上是否有比当前程序更新的正式版本</summary>
-    public static async Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken ct = default)
+    private sealed record CheckSource(string Name, string ApiUrl, string FallbackReleasesUrl, TimeSpan Timeout);
+
+    /// <summary>
+    /// 检查是否有比当前程序更新的正式版本。
+    /// 默认先查国内 Gitee（10 秒超时），失败或不可用再回退 GitHub（15 秒超时）；
+    /// 显式选择 GitHub / 镜像时只查 GitHub，保证用户选择可预期。
+    /// </summary>
+    public static async Task<UpdateCheckResult> CheckForUpdatesAsync(
+        CancellationToken ct = default, string preferredSource = "auto")
     {
-        try
+        UpdateInfo? best = null;
+        string? firstError = null;
+
+        foreach (var source in BuildCheckSources(preferredSource))
         {
-            using var response = await Http.GetAsync(AppInfo.LatestReleaseApiUrl, ct);
-            if (!response.IsSuccessStatusCode)
+            try
             {
-                var code = (int)response.StatusCode;
-                var hint = code == 403 || code == 429
-                    ? "GitHub API 请求过于频繁，请稍后再试"
-                    : $"GitHub 返回 HTTP {code}";
-                return UpdateCheckResult.Fail($"检查更新失败：{hint}");
+                using var perSourceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                perSourceCts.CancelAfter(source.Timeout);
+                var info = await FetchReleaseAsync(source, perSourceCts.Token);
+                if (info != null && (best == null || IsPreferred(info, best)))
+                    best = info;
             }
-
-            await using var stream = await response.Content.ReadAsStreamAsync(ct);
-            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-            var root = doc.RootElement;
-
-            var tag = GetString(root, "tag_name");
-            if (string.IsNullOrWhiteSpace(tag)) tag = GetString(root, "name");
-            if (!TryParseVersion(tag, out var latestVersion))
-                return UpdateCheckResult.Fail($"检查更新失败：无法解析版本号「{tag}」");
-
-            var releaseUrl = GetString(root, "html_url");
-            if (string.IsNullOrWhiteSpace(releaseUrl)) releaseUrl = AppInfo.ReleasesUrl;
-
-            string? assetName = null;
-            string? downloadUrl = null;
-            long assetSize = 0;
-
-            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                // 优先选名字里带 setup 的 exe 安装包，其次任意 exe
-                string? fallbackName = null;
-                string? fallbackUrl = null;
-                long fallbackSize = 0;
-                foreach (var asset in assets.EnumerateArray())
-                {
-                    var name = GetString(asset, "name");
-                    var url = GetString(asset, "browser_download_url");
-                    if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(name)) continue;
-                    if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                return UpdateCheckResult.Fail("已取消检查更新");
+            }
+            catch (Exception ex)
+            {
+                firstError ??= $"{source.Name}：{DescribeNetworkError(ex)}";
+            }
+        }
 
-                    var size = asset.TryGetProperty("size", out var sizeEl) && sizeEl.TryGetInt64(out var s) ? s : 0;
-                    if (name.Contains("setup", StringComparison.OrdinalIgnoreCase))
-                    {
-                        assetName = name;
-                        downloadUrl = url;
-                        assetSize = size;
-                        break;
-                    }
-                    if (fallbackName == null)
-                    {
-                        fallbackName = name;
-                        fallbackUrl = url;
-                        fallbackSize = size;
-                    }
-                }
-                if (assetName == null)
+        if (best == null)
+            return UpdateCheckResult.Fail("检查更新失败：" + (firstError ?? "所有更新源均不可用"));
+
+        if (!IsNewer(best.Version, AppInfo.Version))
+            return UpdateCheckResult.UpToDate($"当前已是最新版本（{AppInfo.VersionText}）");
+
+        var sourceTag = string.IsNullOrWhiteSpace(best.SourceName) ? "" : $"（来源：{best.SourceName}）";
+        return UpdateCheckResult.Available(best, $"发现新版本 {best.VersionText}{sourceTag}");
+    }
+
+    private static IReadOnlyList<CheckSource> BuildCheckSources(string preferred) =>
+        preferred.ToLowerInvariant() switch
+        {
+            "gitee" => new[]
+            {
+                new CheckSource("Gitee", AppInfo.GiteeLatestReleaseApiUrl, AppInfo.GiteeReleasesUrl, TimeSpan.FromSeconds(10))
+            },
+            "github" or "ghproxy" or "ghfast" => new[]
+            {
+                new CheckSource("GitHub", AppInfo.LatestReleaseApiUrl, AppInfo.ReleasesUrl, TimeSpan.FromSeconds(15))
+            },
+            _ => new[]
+            {
+                new CheckSource("Gitee", AppInfo.GiteeLatestReleaseApiUrl, AppInfo.GiteeReleasesUrl, TimeSpan.FromSeconds(10)),
+                new CheckSource("GitHub", AppInfo.LatestReleaseApiUrl, AppInfo.ReleasesUrl, TimeSpan.FromSeconds(15))
+            }
+        };
+
+    private static bool IsPreferred(UpdateInfo candidate, UpdateInfo current)
+    {
+        if (candidate.HasInstaller != current.HasInstaller) return candidate.HasInstaller;
+        return candidate.Version > current.Version;
+    }
+
+    private static string DescribeNetworkError(Exception ex) => ex switch
+    {
+        OperationCanceledException => "连接超时",
+        _ => ex.Message
+    };
+
+    /// <summary>解析 Gitee / GitHub 的 Releases latest JSON（两者 assets 结构一致，兼容 attach_files）。</summary>
+    private static async Task<UpdateInfo?> FetchReleaseAsync(CheckSource source, CancellationToken ct)
+    {
+        using var response = await Http.GetAsync(source.ApiUrl, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var code = (int)response.StatusCode;
+            var hint = code == 403 || code == 429 ? "（API 限流）" : "";
+            throw new HttpRequestException($"HTTP {code}{hint}");
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        var root = doc.RootElement;
+
+        var tag = GetString(root, "tag_name");
+        if (string.IsNullOrWhiteSpace(tag)) tag = GetString(root, "name");
+        if (!TryParseVersion(tag, out var latestVersion)) return null;
+
+        var releaseUrl = GetString(root, "html_url");
+        if (string.IsNullOrWhiteSpace(releaseUrl)) releaseUrl = source.FallbackReleasesUrl;
+
+        string? assetName = null;
+        string? downloadUrl = null;
+        long assetSize = 0;
+
+        foreach (var arrayName in new[] { "assets", "attach_files" })
+        {
+            if (!root.TryGetProperty(arrayName, out var assets) || assets.ValueKind != JsonValueKind.Array) continue;
+
+            // 优先选名字里带 setup 的 exe 安装包，其次任意 exe
+            string? fallbackName = null;
+            string? fallbackUrl = null;
+            long fallbackSize = 0;
+            foreach (var asset in assets.EnumerateArray())
+            {
+                var name = GetString(asset, "name");
+                var url = GetString(asset, "browser_download_url");
+                if (string.IsNullOrWhiteSpace(url)) url = GetString(asset, "download_url");
+                if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(name)) continue;
+                if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+
+                var size = asset.TryGetProperty("size", out var sizeEl) && sizeEl.TryGetInt64(out var s) ? s : 0;
+                if (name.Contains("setup", StringComparison.OrdinalIgnoreCase))
                 {
-                    assetName = fallbackName;
-                    downloadUrl = fallbackUrl;
-                    assetSize = fallbackSize;
+                    assetName = name;
+                    downloadUrl = url;
+                    assetSize = size;
+                    break;
+                }
+                if (fallbackName == null)
+                {
+                    fallbackName = name;
+                    fallbackUrl = url;
+                    fallbackSize = size;
                 }
             }
-
-            var info = new UpdateInfo
+            if (assetName == null)
             {
-                Version = latestVersion,
-                TagName = tag ?? "",
-                Title = GetString(root, "name"),
-                ReleaseNotes = PlainTextFromMarkdown(GetString(root, "body")),
-                ReleaseUrl = releaseUrl,
-                AssetName = assetName,
-                DownloadUrl = downloadUrl,
-                AssetSize = assetSize,
-                PublishedAt = DateTimeOffset.TryParse(GetString(root, "published_at"), out var dt) ? dt : null
-            };
+                assetName = fallbackName;
+                downloadUrl = fallbackUrl;
+                assetSize = fallbackSize;
+            }
+            if (assetName != null) break;
+        }
 
-            if (!IsNewer(latestVersion, AppInfo.Version))
-                return UpdateCheckResult.UpToDate($"当前已是最新版本（{AppInfo.VersionText}）");
+        var published = GetString(root, "published_at");
+        if (string.IsNullOrWhiteSpace(published)) published = GetString(root, "created_at");
 
-            return UpdateCheckResult.Available(info, $"发现新版本 {info.VersionText}");
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        return new UpdateInfo
         {
-            return UpdateCheckResult.Fail("已取消检查更新");
-        }
-        catch (TaskCanceledException)
-        {
-            return UpdateCheckResult.Fail("检查更新失败：连接超时，请检查网络或代理");
-        }
-        catch (HttpRequestException ex)
-        {
-            return UpdateCheckResult.Fail($"检查更新失败：无法连接 GitHub（{ex.Message}）");
-        }
-        catch (Exception ex)
-        {
-            return UpdateCheckResult.Fail("检查更新失败：" + ex.Message);
-        }
+            Version = latestVersion,
+            TagName = tag,
+            Title = GetString(root, "name"),
+            ReleaseNotes = PlainTextFromMarkdown(GetString(root, "body")),
+            ReleaseUrl = releaseUrl,
+            SourceName = source.Name,
+            AssetName = assetName,
+            DownloadUrl = downloadUrl,
+            AssetSize = assetSize,
+            PublishedAt = DateTimeOffset.TryParse(published, out var dt) ? dt : null
+        };
     }
 
     private sealed record DownloadSource(string Name, string Url);
@@ -188,7 +243,7 @@ public static class UpdateService
             return targetPath;
         }
 
-        var sources = BuildDownloadSources(info.DownloadUrl!, preferredSource);
+        var sources = BuildDownloadSources(info, preferredSource);
         Exception? lastError = null;
         using var downloadHttp = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         downloadHttp.DefaultRequestHeaders.UserAgent.ParseAdd($"SharpCapture/{AppInfo.Version}");
@@ -255,8 +310,10 @@ public static class UpdateService
                 fileStream.Close();
 
                 var actual = new FileInfo(tempPath).Length;
-                if (info.AssetSize > 0 && actual != info.AssetSize)
-                    throw new IOException($"安装包不完整：期望 {FormatSize(info.AssetSize)}，实际 {FormatSize(actual)}");
+                // Gitee API 不提供附件 size，此时以响应头 Content-Length 校验完整性
+                var expected = totalBytes > 0 ? totalBytes : info.AssetSize;
+                if (expected > 0 && actual != expected)
+                    throw new IOException($"安装包不完整：期望 {FormatSize(expected)}，实际 {FormatSize(actual)}");
 
                 File.Move(tempPath, targetPath, overwrite: true);
                 progress?.Report((100, $"下载完成（来源：{source.Name}）"));
@@ -336,22 +393,38 @@ public static class UpdateService
         return true;
     }
 
-    private static IReadOnlyList<DownloadSource> BuildDownloadSources(string url, string preferred)
+    private static IReadOnlyList<DownloadSource> BuildDownloadSources(UpdateInfo info, string preferred)
     {
+        var url = info.DownloadUrl!;
+        if (url.Contains("gitee.com", StringComparison.OrdinalIgnoreCase))
+            return new[] { new DownloadSource("Gitee 国内源", url) };
+
         var direct = new DownloadSource("GitHub 直连", url);
         var isGithub = url.Contains("github.com", StringComparison.OrdinalIgnoreCase) ||
                        url.Contains("githubusercontent.com", StringComparison.OrdinalIgnoreCase);
         if (!isGithub) return new[] { direct };
 
+        // 双发仓库同名附件：GitHub 慢时可用 Gitee 同名附件兜底
+        var giteeMirror = !string.IsNullOrWhiteSpace(info.TagName) && !string.IsNullOrWhiteSpace(info.AssetName)
+            ? new DownloadSource("Gitee 国内源",
+                $"{AppInfo.GiteeRepoUrl}/releases/download/{Uri.EscapeDataString(info.TagName)}/{Uri.EscapeDataString(info.AssetName)}")
+            : null;
+
         var ghproxy = new DownloadSource("ghproxy 镜像", "https://ghproxy.net/" + url);
         var ghfast = new DownloadSource("ghfast 镜像", "https://ghfast.top/" + url);
+        var ghProxyCom = new DownloadSource("gh-proxy 镜像", "https://gh-proxy.com/" + url);
 
         return preferred.ToLowerInvariant() switch
         {
+            "gitee" => giteeMirror != null
+                ? new[] { giteeMirror, direct, ghproxy }
+                : new[] { direct, ghproxy },
             "github" => new[] { direct },
-            "ghproxy" => new[] { ghproxy, direct, ghfast },
-            "ghfast" => new[] { ghfast, direct, ghproxy },
-            _ => new[] { direct, ghproxy, ghfast } // auto：直连慢则自动换镜像
+            "ghproxy" => new[] { ghproxy, direct, ghfast, ghProxyCom },
+            "ghfast" => new[] { ghfast, direct, ghproxy, ghProxyCom },
+            _ => giteeMirror != null
+                ? new[] { giteeMirror, direct, ghproxy, ghfast, ghProxyCom }
+                : new[] { direct, ghproxy, ghfast, ghProxyCom }
         };
     }
 

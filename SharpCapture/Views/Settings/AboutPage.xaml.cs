@@ -9,6 +9,9 @@ namespace SharpCapture.Views.Settings;
 
 public partial class AboutPage : SettingsPageBase
 {
+    private const string QqGroupNumber = "1131803037";
+    private const string QqGroupUrl = "https://qm.qq.com/q/G2KKPefRaU";
+
     private UpdateInfo? _latestUpdate;
     private CancellationTokenSource? _updateCts;
     private bool _checkingUpdate;
@@ -21,7 +24,7 @@ public partial class AboutPage : SettingsPageBase
         InitializeComponent();
         _icon = FindIcon("IcoInfo");
         TxtAboutVersion.Text = $"版本 {AppInfo.VersionText}";
-        TxtUpdateRepo.Text = $"更新源：{AppInfo.LatestReleaseApiUrl}";
+        TxtUpdateRepo.Text = $"更新源：Gitee（{AppInfo.GiteeRepoUrl}）优先 / GitHub（{AppInfo.RepoUrl}）备用";
         RegisterAnchor("software-update", CardUpdate);
     }
 
@@ -34,7 +37,7 @@ public partial class AboutPage : SettingsPageBase
     public override void Load(AppConfig config)
     {
         var source = string.IsNullOrWhiteSpace(config.UpdateDownloadSource) ? "auto" : config.UpdateDownloadSource;
-        if (source is not ("auto" or "github" or "ghproxy" or "ghfast")) source = "auto";
+        if (source is not ("auto" or "gitee" or "github" or "ghproxy" or "ghfast")) source = "auto";
         CmbUpdateSource.SelectedValue = source;
     }
 
@@ -69,11 +72,22 @@ public partial class AboutPage : SettingsPageBase
 
     private void BtnOpenRepo_Click(object sender, RoutedEventArgs e) => OpenUrl(AppInfo.RepoUrl);
     private void BtnOpenReleases_Click(object sender, RoutedEventArgs e) => OpenUrl(AppInfo.ReleasesUrl);
+    private void BtnOpenGiteeReleases_Click(object sender, RoutedEventArgs e) => OpenUrl(AppInfo.GiteeReleasesUrl);
 
     private void BtnOpenRelease_Click(object sender, RoutedEventArgs e)
     {
         var url = !string.IsNullOrWhiteSpace(_latestUpdate?.ReleaseUrl) ? _latestUpdate!.ReleaseUrl : AppInfo.ReleasesUrl;
         OpenUrl(url);
+    }
+
+    private void OpenQqGroup_Click(object sender, RoutedEventArgs e) => OpenUrl(QqGroupUrl);
+
+    private void CopyGroupNumber_Click(object sender, RoutedEventArgs e)
+    {
+        var result = ClipboardHelper.SetText(QqGroupNumber);
+        TxtQqGroupHint.Text = result.Success ? "群号已复制" : result.FriendlyMessage;
+        TxtQqGroupHint.Foreground = new SolidColorBrush(result.Success
+            ? Color.FromRgb(0x1A, 0x9A, 0x5A) : Color.FromRgb(0xC0, 0x50, 0x1A));
     }
 
     private void OpenHelp_Click(object sender, RoutedEventArgs e) => Ctx.Navigate("help", "quick-start");
@@ -109,7 +123,9 @@ public partial class AboutPage : SettingsPageBase
         _updateCts = new CancellationTokenSource();
         try
         {
-            var result = await UpdateService.CheckForUpdatesAsync(_updateCts.Token);
+            var preferred = CmbUpdateSource.SelectedValue as string
+                ?? (string.IsNullOrWhiteSpace(Ctx.Config.UpdateDownloadSource) ? "auto" : Ctx.Config.UpdateDownloadSource);
+            var result = await UpdateService.CheckForUpdatesAsync(_updateCts.Token, preferred);
             if (!result.Success)
             {
                 SetUpdateStatus(result.Message, Color.FromRgb(0xC0, 0x50, 0x1A));
@@ -122,7 +138,8 @@ public partial class AboutPage : SettingsPageBase
             }
 
             _latestUpdate = result.Latest;
-            SetUpdateStatus($"发现新版本 {_latestUpdate.VersionText}（当前 {AppInfo.VersionText}）",
+            var sourceHint = string.IsNullOrWhiteSpace(_latestUpdate.SourceName) ? "" : $"，来源 {_latestUpdate.SourceName}";
+            SetUpdateStatus($"发现新版本 {_latestUpdate.VersionText}（当前 {AppInfo.VersionText}{sourceHint}）",
                 Color.FromRgb(0x0A, 0x84, 0xFF));
 
             TxtUpdateTitle.Text = string.IsNullOrWhiteSpace(_latestUpdate.Title)
@@ -246,6 +263,7 @@ public partial class AboutPage : SettingsPageBase
     public override IEnumerable<SettingsSearchEntry> GetSearchEntries()
     {
         yield return Entry(Key, "应用信息", "GitHub 仓库与发布页面", "打开开源仓库、查看当前版本与历史发布", null, "仓库", "GitHub", "版本");
-        yield return Entry(Key, "软件更新", "检查更新与下载源", "手动检查新版本，选择自动 / GitHub / ghproxy / ghfast 下载源", "software-update", "更新", "检查更新", "下载源", "镜像", "ghproxy", "ghfast");
+        yield return Entry(Key, "交流群", "锐截 SharpCapture 交流群", "QQ 群 1131803037，或点击「加入群聊」按钮直接入群", null, "QQ", "群", "交流", "1131803037", "入群");
+        yield return Entry(Key, "软件更新", "检查更新与下载源", "手动检查新版本，选择自动 / Gitee 国内源 / GitHub / ghproxy / ghfast 下载源", "software-update", "更新", "检查更新", "下载源", "镜像", "Gitee", "GitHub", "ghproxy", "ghfast");
     }
 }

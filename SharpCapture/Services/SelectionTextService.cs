@@ -4,11 +4,11 @@ namespace SharpCapture.Services;
 
 /// <summary>
 /// 划词取词服务（借鉴 TTime，跨应用通用）：
-/// 1. 保存当前剪贴板完整 IDataObject
+/// 1. 保存当前剪贴板的纯文本（只备份文本，避免全格式还原拖慢 1~2 秒）
 /// 2. 释放所有修饰键（防止 Ctrl 卡住）
 /// 3. 模拟 Ctrl+C
-/// 4. 延时读剪贴板 = 选中文本
-/// 5. 还原原剪贴板（完整多格式）
+/// 4. 轮询剪贴板序号，变更即读 = 选中文本（替代固定长延时）
+/// 5. 还原原剪贴板文本
 /// 6. 后处理：驼峰/下划线拆分，提升翻译质量
 ///
 /// 注意：剪贴板 API 必须在 STA 线程调用，调用方需从 WPF Dispatcher 线程执行。
@@ -21,15 +21,16 @@ public static class SelectionTextService
     /// </summary>
     public static async Task<string?> GetSelectedTextAsync()
     {
-        // 1. 保存原剪贴板（完整 DataObject，含文本/图片/文件等所有格式）
-        System.Windows.Forms.IDataObject? backup = null;
+        // 1. 只备份原剪贴板的纯文本：旧版备份完整 IDataObject 再用 SetDataObject(backup, true)
+        //    同步还原，剪贴板里曾放过大图/文件/表格时会卡顿 1~2 秒
+        string? backupText = null;
+        var hadClipboardText = false;
         try
         {
-            if (System.Windows.Forms.Clipboard.ContainsText() ||
-                System.Windows.Forms.Clipboard.ContainsImage() ||
-                System.Windows.Forms.Clipboard.ContainsFileDropList())
+            if (System.Windows.Forms.Clipboard.ContainsText())
             {
-                backup = System.Windows.Forms.Clipboard.GetDataObject();
+                backupText = System.Windows.Forms.Clipboard.GetText();
+                hadClipboardText = true;
             }
         }
         catch
@@ -40,11 +41,12 @@ public static class SelectionTextService
         var selected = string.Empty;
         try
         {
-            // 2. 释放修饰键 + 3. 模拟 Ctrl+C（用异步延时替代 Thread.Sleep，保持 UI 响应）
+            // 2. 释放修饰键 + 3. 模拟 Ctrl+C（全异步，不阻塞 UI 线程）
             Win32Api.ReleaseModifierKeys();
-            await Task.Delay(50);
-            Win32Api.SimulateCtrlC();
-            await Task.Delay(120);
+            await Task.Delay(15);
+            var seqBefore = Win32Api.GetClipboardSequenceNumber();
+            await Win32Api.SimulateCtrlCAsync();
+            await WaitClipboardChangedAsync(seqBefore);
 
             // 4. 读剪贴板文本
             if (System.Windows.Forms.Clipboard.ContainsText())
@@ -56,17 +58,17 @@ public static class SelectionTextService
         }
         finally
         {
-            // 5. 还原原剪贴板
-            if (backup != null)
+            // 5. 还原原剪贴板纯文本（失败不致命）
+            try
             {
-                try
-                {
-                    System.Windows.Forms.Clipboard.SetDataObject(backup, true);
-                }
-                catch
-                {
-                    // 还原失败不致命，仅记录
-                }
+                if (hadClipboardText)
+                    System.Windows.Forms.Clipboard.SetText(backupText ?? string.Empty);
+                else if (System.Windows.Forms.Clipboard.ContainsText())
+                    System.Windows.Forms.Clipboard.Clear();
+            }
+            catch
+            {
+                // 还原失败不致命，仅记录
             }
         }
 
@@ -74,6 +76,19 @@ public static class SelectionTextService
             return null;
 
         return NormalizeText(selected);
+    }
+
+    /// <summary>
+    /// 轮询剪贴板序号，一旦变化立刻返回（通常 10~30ms）；最多等 120ms 兜底。
+    /// 相比固定等待 120ms，既更快又不会因目标应用响应慢而漏读。
+    /// </summary>
+    private static async Task WaitClipboardChangedAsync(uint seqBefore)
+    {
+        for (var i = 0; i < 12; i++)
+        {
+            if (Win32Api.GetClipboardSequenceNumber() != seqBefore) return;
+            await Task.Delay(10);
+        }
     }
 
     /// <summary>

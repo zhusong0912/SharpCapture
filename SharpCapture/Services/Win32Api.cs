@@ -99,16 +99,20 @@ internal static class Win32Api
         keybd_event(VK_RWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
     }
 
-    /// <summary>模拟 Ctrl+C</summary>
-    public static void SimulateCtrlC()
+    /// <summary>模拟 Ctrl+C（异步延时，避免在 WPF UI 线程 Thread.Sleep 阻塞）</summary>
+    public static async Task SimulateCtrlCAsync()
     {
         keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
-        System.Threading.Thread.Sleep(30);
+        await Task.Delay(10);
         keybd_event(VK_C, 0, 0, UIntPtr.Zero);
-        System.Threading.Thread.Sleep(30);
+        await Task.Delay(10);
         keybd_event(VK_C, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
         keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
     }
+
+    /// <summary>剪贴板内容变更序号：用于轮询等待 Ctrl+C 真正写入完成，替代固定长延时</summary>
+    [DllImport("user32.dll")]
+    public static extern uint GetClipboardSequenceNumber();
 
     // ===== 剪贴板（带重试的可靠写入）=====
     public const uint CF_UNICODETEXT = 13;

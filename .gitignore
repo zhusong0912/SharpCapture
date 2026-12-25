@@ -6,6 +6,7 @@ obj/
 *.suo
 *.pdb
 *.cache
+*.bat
 
 # ===== 模型文件（体积 1GB+，走 Releases 或首次运行下载，不进仓库） =====
 # 注意：不要写 models/ 或 /SharpCapture/models/ —— Windows 下大小写不敏感，
@@ -30,6 +31,7 @@ Desktop.ini
 
 # ===== 本地发布日志与内部资料（不公开） =====
 /0.1.*更新日志.md
+/SharpCapture/开发问题记录.md
 /更新日志/
 /download-model.ps1
 /讨论截屏翻译软件开发方案.miora

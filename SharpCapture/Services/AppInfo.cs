@@ -13,6 +13,11 @@ public static class AppInfo
     public const string RepoOwner = "zhusong0912";
     public const string RepoName = "SharpCapture";
 
+    /// <summary>Gitee 镜像仓库（与 GitHub 同步双发，专供国内检查更新与高速下载）。
+    /// 若你的 Gitee 用户名与 GitHub 不同，只需修改下面两个常量。</summary>
+    public const string GiteeOwner = "zs474756185";
+    public const string GiteeRepo = "SharpCapture";
+
     /// <summary>当前程序集的四段版本号（0.1.0.0）</summary>
     public static Version Version { get; } = ResolveVersion();
 
@@ -25,8 +30,18 @@ public static class AppInfo
     /// <summary>GitHub Releases 页面（手动下载入口）</summary>
     public static string ReleasesUrl => $"https://github.com/{RepoOwner}/{RepoName}/releases";
 
-    /// <summary>最新 Release 的 GitHub API 地址</summary>
+    /// <summary>最新 Release 的 GitHub API 地址（备用源）</summary>
     public static string LatestReleaseApiUrl => $"https://api.github.com/repos/{RepoOwner}/{RepoName}/releases/latest";
+
+    /// <summary>Gitee 仓库主页</summary>
+    public static string GiteeRepoUrl => $"https://gitee.com/{GiteeOwner}/{GiteeRepo}";
+
+    /// <summary>Gitee 发行版页面</summary>
+    public static string GiteeReleasesUrl => $"https://gitee.com/{GiteeOwner}/{GiteeRepo}/releases";
+
+    /// <summary>最新 Release 的 Gitee API 地址（国内首选源）</summary>
+    public static string GiteeLatestReleaseApiUrl =>
+        $"https://gitee.com/api/v5/repos/{GiteeOwner}/{GiteeRepo}/releases/latest";
 
     /// <summary>把版本格式化为 vMajor.Minor.Build（忽略第四段修订号）</summary>
     public static string FormatVersion(Version version)
