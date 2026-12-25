@@ -488,12 +488,15 @@ public partial class App : System.Windows.Application
                 itemProgress, progress, sourceProgress, cts.Token);
 
             if (result.NoTextFound)
-                window.SetStatus("未识别到文字");
+                window.SetNoTextFound(workflow.HasChineseModel
+                    ? null
+                    : "提示：当前为英文识别器，识别中文需先在「设置 → 文字识别（OCR）」下载中文模型。");
             else
+            {
                 window.SetStatus("翻译完成");
-
-            if (!workflow.HasChineseModel)
-                window.SetStatus("提示：当前为英文识别器，识别中文需下载中文模型");
+                if (!workflow.HasChineseModel)
+                    window.SetStatus("提示：当前为英文识别器，识别中文需下载中文模型");
+            }
         }
         catch (OperationCanceledException)
         {

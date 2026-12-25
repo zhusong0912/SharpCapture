@@ -21,6 +21,8 @@
             </ResourceDictionary.MergedDictionaries>
             <!-- 图标绘制的通用画刷 -->
             <SolidColorBrush x:Key="PathStroke" Color="#FFEAEAEA"/>
+            <!-- 自动停靠图标：四角向内收拢 -->
+            <Geometry x:Key="IcoDock">M2,2 L6.5,2 L6.5,4 L4,4 L4,6.5 L2,6.5 Z M9.5,2 L14,2 L14,6.5 L12,6.5 L12,4 L9.5,4 Z M2,9.5 L4,9.5 L4,12 L6.5,12 L6.5,14 L2,14 Z M12,9.5 L14,9.5 L14,14 L9.5,14 L9.5,12 L12,12 Z</Geometry>
             <Style x:Key="IcoPath" TargetType="Path">
                 <Setter Property="Stroke" Value="{StaticResource PathStroke}"/>
                 <Setter Property="StrokeThickness" Value="1.4"/>
@@ -67,10 +69,38 @@
         <!-- 深色圆角浮动工具栏（双排，图标化） -->
         <Border x:Name="ToolBar" Visibility="Collapsed" Background="#E81E1E1E" BorderBrush="#55FFFFFF"
                 BorderThickness="1" CornerRadius="8" Padding="8,6" HorizontalAlignment="Left" VerticalAlignment="Top"
-                Cursor="Arrow">
-            <StackPanel>
-                <!-- 第一排：标注工具 + 操作 -->
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                Cursor="Arrow"
+                PreviewMouseLeftButtonDown="ToolBar_PreviewMouseLeftButtonDown"
+                MouseMove="ToolBar_MouseMove"
+                PreviewMouseLeftButtonUp="ToolBar_PreviewMouseLeftButtonUp"
+                LostMouseCapture="ToolBar_LostMouseCapture">
+            <StackPanel x:Name="ToolBarRootPanel">
+                <!-- 第一排：拖动把手 + 标注工具 + 操作 -->
+                <StackPanel x:Name="ToolBarRow1" Orientation="Horizontal" Margin="0,0,0,4">
+                    <!-- 拖动把手：按住拖动工具栏到任意位置；双击恢复智能停靠 -->
+                    <Border x:Name="ToolBarDragGrip" Width="14" Height="28" Margin="-2,0,4,0"
+                            CornerRadius="4" Cursor="SizeAll" VerticalAlignment="Center"
+                            Background="Transparent"
+                            ToolTip="拖动移动工具栏（也可拖工具栏外沿或空白处），双击恢复自动停靠">
+                        <Grid Width="6" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition/><ColumnDefinition/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition/><RowDefinition/><RowDefinition/>
+                            </Grid.RowDefinitions>
+                            <Ellipse Grid.Column="0" Grid.Row="0" Width="2.2" Height="2.2" Fill="#FFBFBFBF"/>
+                            <Ellipse Grid.Column="1" Grid.Row="0" Width="2.2" Height="2.2" Fill="#FFBFBFBF"/>
+                            <Ellipse Grid.Column="0" Grid.Row="1" Width="2.2" Height="2.2" Fill="#FFBFBFBF"/>
+                            <Ellipse Grid.Column="1" Grid.Row="1" Width="2.2" Height="2.2" Fill="#FFBFBFBF"/>
+                            <Ellipse Grid.Column="0" Grid.Row="2" Width="2.2" Height="2.2" Fill="#FFBFBFBF"/>
+                            <Ellipse Grid.Column="1" Grid.Row="2" Width="2.2" Height="2.2" Fill="#FFBFBFBF"/>
+                        </Grid>
+                    </Border>
+                    <Button ToolTip="自动停靠工具栏（也可双击拖动把手）" Click="ToolBarAutoDock_Click"
+                            Style="{StaticResource IconBtn}" Padding="0" Margin="0,0,2,0" Width="24">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoDock}"/>
+                    </Button>
                     <Button Tag="Select" Style="{StaticResource IconBtn}" ToolTip="选择/编辑箭头 (V)" Click="ToolButton_Click">
                         <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoSelect}"/>
                     </Button>
@@ -141,7 +171,7 @@
                 </StackPanel>
 
                 <!-- 第二排：颜色 + 粗细，复制按钮放在最右侧（工具栏右下角，便于点击） -->
-                <Grid>
+                <Grid x:Name="ToolBarRow2">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
                         <TextBlock Text="颜色" VerticalAlignment="Center" Margin="4,0,6,0" FontSize="11" Foreground="#FFBFBFBF"/>
                         <Button Tag="#FFF22D2D" Style="{StaticResource SmallBtn}" Background="#FFF22D2D" ToolTip="红" Click="ColorButton_Click"/>
@@ -202,7 +232,7 @@
                     </StackPanel>
 
                     <Button Tag="Copy" Style="{StaticResource IconBtn}" HorizontalAlignment="Right"
-                            ToolTip="复制到剪贴板 (Ctrl+C / Enter)" Click="ActionButton_Click"
+                            ToolTip="复制到剪贴板 (Ctrl+C / Enter，或双击截图区域)" Click="ActionButton_Click"
                             AutomationProperties.Name="复制">
                         <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoCopy}"/>
                     </Button>

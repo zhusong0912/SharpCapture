@@ -95,6 +95,9 @@ public partial class CaptureOverlayWindow : Window
     private readonly List<AnnotationAction> _redoActions = new();
     private AnnotationAction? _preview;
     private AnnotationAction? _selectedAction; // 当前选中的标注（显示锚点，可拖动调整）
+    // 单击按下时的标注快照：若这次单击只是「双击复制」的第一下，双击时撤销它造成的副作用，避免多画出小箭头或拽偏旧标注
+    private int _pressActionCount;
+    private List<(AnnotationAction Action, int X1, int Y1, int X2, int Y2)>? _pressPositions;
     private AnchorEditMode _anchorEditMode;
     private System.Drawing.Point _anchorDragStartPhys;
     private int _anchorOrigX1, _anchorOrigY1, _anchorOrigX2, _anchorOrigY2;
@@ -105,6 +108,11 @@ public partial class CaptureOverlayWindow : Window
     private int _numberSeed;
     private bool _drawing;
     private System.Windows.Point _textTargetDip;
+
+    // 工具栏拖动与智能停靠（均为相对窗口的 DIP 坐标）
+    private bool _toolbarDragging;
+    private bool _toolbarManuallyMoved;
+    private System.Windows.Point _toolbarDragGrabOffset;
 
     private enum AnchorEditMode
     {
@@ -196,6 +204,9 @@ public partial class CaptureOverlayWindow : Window
         _startDip = p;
         _endDip = p;
 
+        _toolbarDragging = false;
+        _toolbarManuallyMoved = false;
+        if (ToolBar.IsMouseCaptured) ToolBar.ReleaseMouseCapture();
         ToolBar.Visibility = Visibility.Collapsed;
         SetHandlesVisible(false);
         EditImage.Visibility = Visibility.Collapsed;
@@ -455,6 +466,8 @@ public partial class CaptureOverlayWindow : Window
             _currentToolButton = null;
         }
 
+        // 新框选的选区：恢复智能停靠；同一次截图内手动拖过工具栏后则保持用户放置的位置
+        _toolbarManuallyMoved = false;
         ToolBar.Visibility = Visibility.Visible;
         PositionToolbar();
         Cursor = Cursors.SizeAll;
@@ -981,6 +994,18 @@ public partial class CaptureOverlayWindow : Window
             dip.X > _selTopLeftDip.X + _selWidthDip || dip.Y > _selTopLeftDip.Y + _selHeightDip)
             return;
 
+        // 标注/调整完成后双击截图区域：撤销双击第一下的误画/误动，再带原有标注复制到剪贴板
+        if (ShouldDoubleClickCopy(e.ClickCount, dip))
+        {
+            e.Handled = true;
+            RollbackFirstClickForDoubleCopy();
+            CopyToClipboardAndFinish();
+            return;
+        }
+
+        if (e.ClickCount == 1)
+            SnapshotBeforeClick();
+
         var phys = ToPhysicalPixel(dip);
 
         // 选择工具，或当前工具为可编辑的标注时：优先命中已有标注的锚点/主体，进入编辑
@@ -1037,6 +1062,46 @@ public partial class CaptureOverlayWindow : Window
         if (_currentTool is AnnotationTool.Freehand or AnnotationTool.Highlight)
             _preview.Points.Add(phys);
         CaptureMouse();
+    }
+
+    private void SnapshotBeforeClick()
+    {
+        _pressActionCount = _actions.Count;
+        _pressPositions = new List<(AnnotationAction, int, int, int, int)>(_actions.Count);
+        foreach (var a in _actions)
+            _pressPositions.Add((a, a.X1, a.Y1, a.X2, a.Y2));
+    }
+
+    private void RollbackFirstClickForDoubleCopy()
+    {
+        while (_actions.Count > _pressActionCount)
+            _actions.RemoveAt(_actions.Count - 1);
+
+        if (_pressPositions != null)
+        {
+            foreach (var (action, x1, y1, x2, y2) in _pressPositions)
+            {
+                action.X1 = x1;
+                action.Y1 = y1;
+                action.X2 = x2;
+                action.Y2 = y2;
+            }
+        }
+
+        _preview = null;
+        _drawing = false;
+        _anchorEditMode = AnchorEditMode.None;
+        _selectedAction = null;
+    }
+
+    /// <summary>是否满足「标注阶段双击选区内复制」：单击、选区外、正在画标注或正在输入文字时不触发</summary>
+    private bool ShouldDoubleClickCopy(int clickCount, System.Windows.Point dip)
+    {
+        if (_stage != Stage.Editing || clickCount < 2) return false;
+        if (_drawing || _anchorEditMode != AnchorEditMode.None) return false;
+        if (TextInputBox.Visibility == Visibility.Visible) return false;
+        return dip.X >= _selTopLeftDip.X && dip.Y >= _selTopLeftDip.Y &&
+               dip.X <= _selTopLeftDip.X + _selWidthDip && dip.Y <= _selTopLeftDip.Y + _selHeightDip;
     }
 
     private void HandleEditMouseMove(System.Windows.Input.MouseEventArgs e)
@@ -1183,9 +1248,15 @@ public partial class CaptureOverlayWindow : Window
         ReleaseMouseCapture();
         if (_preview == null) return;
 
-        var tooSmall = _preview.Tool is AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur
-                       && Math.Abs(_preview.X2 - _preview.X1) < 2
-                       && Math.Abs(_preview.Y2 - _preview.Y1) < 2;
+        var isTinyBox = _preview.Tool is AnnotationTool.Rect or AnnotationTool.Ellipse
+                        or AnnotationTool.Mosaic or AnnotationTool.Blur
+                        && Math.Abs(_preview.X2 - _preview.X1) < 2
+                        && Math.Abs(_preview.Y2 - _preview.Y1) < 2;
+        var dx = _preview.X2 - _preview.X1;
+        var dy = _preview.Y2 - _preview.Y1;
+        var isTinyArrow = _preview.Tool is AnnotationTool.Arrow or AnnotationTool.Line
+                          && (dx * dx + dy * dy) < 36; // 距离小于 6 物理像素的点按不算有效箭头/直线，避免留下小尖角
+        var tooSmall = isTinyBox || isTinyArrow;
         if (!tooSmall)
         {
             AddAction(_preview);
@@ -1692,23 +1763,149 @@ public partial class CaptureOverlayWindow : Window
     private void PositionToolbar()
     {
         ToolBar.UpdateLayout();
+
+        // 用户已手动拖开工具栏时：调整选区、切换工具都不再把它拽回原位
+        if (_toolbarManuallyMoved)
+        {
+            ApplyToolbarPosition(ToolBar.Margin.Left, ToolBar.Margin.Top);
+            return;
+        }
+
         var toolWidth = ToolBar.ActualWidth > 0 ? ToolBar.ActualWidth : 600;
         var toolHeight = ToolBar.ActualHeight > 0 ? ToolBar.ActualHeight : 80;
+        var (left, top) = FindSmartDockPosition(toolWidth, toolHeight);
+        ApplyToolbarPosition(left, top);
+    }
 
-        var toolLeft = _selTopLeftDip.X + Math.Max(0, (_selWidthDip - toolWidth) / 2);
-        toolLeft = Math.Clamp(toolLeft, 0, Math.Max(0, ActualWidth - toolWidth));
-        var toolTop = _selTopLeftDip.Y + _selHeightDip + 6;
-        if (toolTop + toolHeight > ActualHeight)
+    /// <summary>从候选方位中挑一个不越界、遮挡选区内容最少的停靠位置。</summary>
+    private (double Left, double Top) FindSmartDockPosition(double toolW, double toolH)
+    {
+        const double gap = 6;
+        const double innerPad = 8;
+        var selL = _selTopLeftDip.X;
+        var selT = _selTopLeftDip.Y;
+        var selR = selL + _selWidthDip;
+        var selB = selT + _selHeightDip;
+        var selCx = selL + _selWidthDip / 2;
+        var selCy = selT + _selHeightDip / 2;
+
+        // 候选顺序同时作为同分时的优先顺序：下 > 上 > 右 > 左 > 选区内部下角 > 选区内部上角
+        var candidates = new (double X, double Y, int Priority)[]
         {
-            toolTop = _selTopLeftDip.Y - toolHeight - 6; // 下方放不下则放到选区上方
-            if (toolTop < 0)
+            (selCx - toolW / 2, selB + gap, 0),
+            (selCx - toolW / 2, selT - toolH - gap, 1),
+            (selR + gap, selCy - toolH / 2, 2),
+            (selL - toolW - gap, selCy - toolH / 2, 3),
+            (selR - toolW - innerPad, selB - toolH - innerPad, 4),
+            (selL + innerPad, selB - toolH - innerPad, 5),
+            (selR - toolW - innerPad, selT + innerPad, 6),
+            (selL + innerPad, selT + innerPad, 7)
+        };
+
+        var bestScore = double.MaxValue;
+        var bestX = 0.0;
+        var bestY = 0.0;
+        var maxLeft = Math.Max(0, ActualWidth - toolW);
+        var maxTop = Math.Max(0, ActualHeight - toolH);
+        var toolArea = Math.Max(1, toolW * toolH);
+
+        foreach (var (rawX, rawY, priority) in candidates)
+        {
+            var x = Math.Clamp(rawX, 0, maxLeft);
+            var y = Math.Clamp(rawY, 0, maxTop);
+
+            // 需要被推回屏幕内的距离越大，越说明这个方位本来就不放得下
+            var shift = Math.Abs(x - rawX) + Math.Abs(y - rawY);
+
+            // 工具栏盖住选区的面积比例（衡量挡掉了多少截图内容）
+            var overlapW = Math.Max(0, Math.Min(x + toolW, selR) - Math.Max(x, selL));
+            var overlapH = Math.Max(0, Math.Min(y + toolH, selB) - Math.Max(y, selT));
+            var overlapRatio = (overlapW * overlapH) / toolArea;
+
+            var score = overlapRatio * 100000 + shift * 50 + priority * 2;
+            if (score < bestScore)
             {
-                // 上下都放不下（如整窗/全屏选区）：贴在选区内部下沿
-                toolTop = Math.Max(0, Math.Min(ActualHeight - toolHeight, _selTopLeftDip.Y + _selHeightDip - toolHeight - 8));
+                bestScore = score;
+                bestX = x;
+                bestY = y;
             }
         }
 
-        ToolBar.Margin = new Thickness(toolLeft, toolTop, 0, 0);
+        return (bestX, bestY);
+    }
+
+    private void ApplyToolbarPosition(double left, double top)
+    {
+        ToolBar.UpdateLayout();
+        var toolWidth = ToolBar.ActualWidth > 0 ? ToolBar.ActualWidth : 600;
+        var toolHeight = ToolBar.ActualHeight > 0 ? ToolBar.ActualHeight : 80;
+        var clampedLeft = Math.Clamp(left, 0, Math.Max(0, ActualWidth - toolWidth));
+        var clampedTop = Math.Clamp(top, 0, Math.Max(0, ActualHeight - toolHeight));
+        ToolBar.Margin = new Thickness(clampedLeft, clampedTop, 0, 0);
+    }
+
+    private void ResetToolbarToSmartDock()
+    {
+        _toolbarDragging = false;
+        _toolbarManuallyMoved = false;
+        if (ToolBar.IsMouseCaptured) ToolBar.ReleaseMouseCapture();
+        PositionToolbar();
+    }
+
+    private void ToolBarAutoDock_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ResetToolbarToSmartDock();
+    }
+
+    private void ToolBar_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+
+        // 只允许从把手或工具栏自身的留白处起拖，不影响按钮、滑块、数字输入框和下拉列表
+        var isGrip = IsAncestor(ToolBarDragGrip, e.OriginalSource as DependencyObject);
+        var isToolbarSurface = ReferenceEquals(e.OriginalSource, ToolBar)
+                               || ReferenceEquals(e.OriginalSource, ToolBarRootPanel)
+                               || ReferenceEquals(e.OriginalSource, ToolBarRow1)
+                               || ReferenceEquals(e.OriginalSource, ToolBarRow2);
+        if (!isGrip && !isToolbarSurface) return;
+
+        e.Handled = true;
+
+        // 双击把手或留白处直接恢复智能停靠
+        if (e.ClickCount >= 2)
+        {
+            ResetToolbarToSmartDock();
+            return;
+        }
+
+        ToolBar.UpdateLayout();
+        var mouse = e.GetPosition(this);
+        _toolbarDragging = true;
+        _toolbarManuallyMoved = true;
+        _toolbarDragGrabOffset = new System.Windows.Point(mouse.X - ToolBar.Margin.Left, mouse.Y - ToolBar.Margin.Top);
+        ToolBar.CaptureMouse();
+    }
+
+    private void ToolBar_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_toolbarDragging) return;
+        var mouse = e.GetPosition(this);
+        ApplyToolbarPosition(mouse.X - _toolbarDragGrabOffset.X, mouse.Y - _toolbarDragGrabOffset.Y);
+        e.Handled = true;
+    }
+
+    private void ToolBar_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_toolbarDragging || e.ChangedButton != MouseButton.Left) return;
+        _toolbarDragging = false;
+        if (ToolBar.IsMouseCaptured) ToolBar.ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
+    private void ToolBar_LostMouseCapture(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        _toolbarDragging = false;
     }
 
     private void OnCancelled()

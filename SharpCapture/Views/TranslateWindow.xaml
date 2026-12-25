@@ -185,8 +185,12 @@
                              MaxHeight="120" VerticalScrollBarVisibility="Auto"
                              PreviewKeyDown="SourceText_PreviewKeyDown"
                              TextChanged="SourceText_TextChanged"/>
-                    <Button Grid.Row="1" x:Name="SpeakSourceButton" Content="🔊 朗读" Style="{StaticResource CardButton}"
-                            HorizontalAlignment="Right" Margin="0,0,6,6" ToolTip="朗读原文" Click="SpeakSourceButton_Click"/>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,6,6">
+                        <Button x:Name="CopySourceButton" Content="📋 复制" Style="{StaticResource CardButton}"
+                                Margin="0,0,4,0" ToolTip="复制原文内容到剪贴板" Click="CopySourceButton_Click"/>
+                        <Button x:Name="SpeakSourceButton" Content="🔊 朗读" Style="{StaticResource CardButton}"
+                                ToolTip="朗读原文" Click="SpeakSourceButton_Click"/>
+                    </StackPanel>
                 </Grid>
             </Border>
 
@@ -218,6 +222,7 @@
             <!-- 译文卡片列表 -->
             <ScrollViewer Grid.Row="5" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                           Padding="0,0,2,0">
+                <Grid>
                 <ItemsControl x:Name="ResultsItems">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
@@ -275,6 +280,22 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+
+                <!-- OCR 未识别出文字时的明确提示，替代一直停在「等待中」的引擎卡片 -->
+                <Border x:Name="NoTextNotice" Visibility="Collapsed" Background="#FFFFF8E6"
+                        BorderBrush="#FFF3D8A8" BorderThickness="1" CornerRadius="6"
+                        Margin="0,0,0,8" Padding="14,14">
+                    <StackPanel>
+                        <TextBlock Text="未识别到文字，无需继续等待" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="#FF8A5A00"/>
+                        <TextBlock Text="截图里没找到可识别的文字，各翻译引擎不会启动。建议框选更清晰、对比度更高的文字区域重新截图；也可以直接在上方「原文」框手动输入内容后点「翻译」。"
+                                   FontSize="11" Foreground="#FF7A6A4A" TextWrapping="Wrap" Margin="0,6,0,0"
+                                   LineHeight="18"/>
+                        <TextBlock x:Name="NoTextExtra" Visibility="Collapsed" FontSize="11"
+                                   Foreground="#FFB45309" TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="18"/>
+                    </StackPanel>
+                </Border>
+                </Grid>
             </ScrollViewer>
 
             <!-- 底部操作 -->

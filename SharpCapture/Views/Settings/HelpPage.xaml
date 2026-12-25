@@ -66,7 +66,7 @@
                             <Run FontWeight="SemiBold" Text="工具一览："/>选择（V）、矩形（1）、椭圆（2）、直线（3）、箭头（4）、画笔（5）、文字（6）、序号（7）、马赛克（8）、高亮（9）、模糊（0）。画完的箭头/直线/矩形/椭圆可拖锚点改大小、拖主体移动；选中后按 Delete 删除，调滑块或数字框可实时改选中项粗细。
                         </TextBlock>
                         <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
-                            <Run FontWeight="SemiBold" Text="常用快捷键："/>Enter 复制并结束，Ctrl+C 复制，Ctrl+S 保存文件，Ctrl+Z / Ctrl+Y 撤销/重做，L 进入滚动长截图，O 识别图中文字，Esc 取消截图。
+                            <Run FontWeight="SemiBold" Text="常用快捷键："/>Enter 复制并结束，双击截图区域快速复制到剪贴板（标注完成后也可直接用），Ctrl+C 复制，Ctrl+S 保存文件，Ctrl+Z / Ctrl+Y 撤销/重做，L 进入滚动长截图，O 识别图中文字，Esc 取消截图。
                         </TextBlock>
                     </StackPanel>
                 </Border>

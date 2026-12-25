@@ -175,6 +175,19 @@ public partial class TranslateWindow : Window
         HintText.Text = "已交换语言，点「翻译」重译";
     }
 
+    // ==================== 复制原文 ====================
+
+    private void CopySourceButton_Click(object sender, RoutedEventArgs e)
+    {
+        var text = SourceText.Text;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            HintText.Text = "没有可复制的原文";
+            return;
+        }
+        CopyToClipboard(text, "原文已复制");
+    }
+
     // ==================== 朗读 ====================
 
     private void SpeakSourceButton_Click(object sender, RoutedEventArgs e)
@@ -210,6 +223,7 @@ public partial class TranslateWindow : Window
     /// <summary>按引擎信息预建卡片（全部处于"翻译中"），保证顺序稳定、结果逐条回填</summary>
     public void PrepareCards(IEnumerable<EngineInfo> engines)
     {
+        NoTextNotice.Visibility = Visibility.Collapsed;
         _cards.Clear();
         foreach (var e in engines)
             _cards.Add(new TranslationCard(e.Id, e.DisplayName,
@@ -219,6 +233,7 @@ public partial class TranslateWindow : Window
     /// <summary>回填单条引擎结果（由工作流逐条回调）</summary>
     public void UpdateCard(EngineTranslationItem item)
     {
+        NoTextNotice.Visibility = Visibility.Collapsed;
         var card = _cards.FirstOrDefault(c => c.EngineId.Equals(item.EngineId, System.StringComparison.OrdinalIgnoreCase));
         if (card == null)
         {
@@ -227,6 +242,18 @@ public partial class TranslateWindow : Window
         }
         if (item.Success) card.SetSuccess(item.Text, item.Elapsed);
         else card.SetFailure(item.Error ?? "翻译失败", item.Elapsed);
+    }
+
+    /// <summary>OCR 未识别出文字：清掉停在「等待中」的引擎卡片，给出明确提示与下一步建议</summary>
+    public void SetNoTextFound(string? extraHint = null)
+    {
+        _cards.Clear();
+        NoTextNotice.Visibility = Visibility.Visible;
+        NoTextExtra.Visibility = string.IsNullOrWhiteSpace(extraHint) ? Visibility.Collapsed : Visibility.Visible;
+        NoTextExtra.Text = extraHint ?? string.Empty;
+        StatusText.Text = "未识别到文字";
+        HintText.Text = "试试框选更清晰的文字区域，或手动输入原文后点「翻译」";
+        TranslateButton.IsEnabled = true;
     }
 
     /// <summary>只填充原文（不触发"原文已修改"提示、不动卡片），供多引擎流程使用</summary>
@@ -241,6 +268,7 @@ public partial class TranslateWindow : Window
     /// <summary>填充原文并做收尾（兼容旧调用；结果用 UpdateCard 逐条填充）</summary>
     public void SetResult(string source, string translated, bool noTextFound)
     {
+        NoTextNotice.Visibility = Visibility.Collapsed;
         _suppressSourceChanged = true;
         SourceText.Text = source;
         _suppressSourceChanged = false;
@@ -269,6 +297,7 @@ public partial class TranslateWindow : Window
     /// <summary>重新翻译进行中：禁用翻译按钮、所有卡片回到"翻译中"并显示进度</summary>
     public void SetTranslating()
     {
+        NoTextNotice.Visibility = Visibility.Collapsed;
         StatusText.Text = "翻译中…";
         TranslateButton.IsEnabled = false;
         HintText.Text = "正在重新翻译…";
@@ -281,6 +310,7 @@ public partial class TranslateWindow : Window
     /// <summary>显示翻译失败的详细信息（状态栏简短，正文给出可读的错误说明）</summary>
     public void SetError(string message)
     {
+        NoTextNotice.Visibility = Visibility.Collapsed;
         StatusText.Text = "翻译失败";
         if (_cards.Count == 0)
             _cards.Add(new TranslationCard("error", "翻译结果", false));
