@@ -13,7 +13,8 @@
         MouseLeftButtonDown="Window_MouseLeftButtonDown"
         MouseRightButtonDown="Window_MouseRightButtonDown"
         MouseMove="Window_MouseMove"
-        MouseLeftButtonUp="Window_MouseLeftButtonUp">
+        MouseLeftButtonUp="Window_MouseLeftButtonUp"
+        MouseWheel="Window_MouseWheel">
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -51,6 +52,18 @@
         <!-- 悬停窗口高亮（点击即可选中整个窗口） -->
         <Rectangle x:Name="WindowHighlight" Stroke="#FF00B4FF" StrokeThickness="1.5" Fill="#2200B4FF"
                    Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <!-- 悬停窗口标题提示：明确当前单击会选中哪个窗口，以及穿透切换方式 -->
+        <Border x:Name="WindowHighlightTip" Visibility="Collapsed" IsHitTestVisible="False"
+                HorizontalAlignment="Left" VerticalAlignment="Top" MaxWidth="380"
+                Background="#E81E1E1E" BorderBrush="#6600B4FF" BorderThickness="1"
+                CornerRadius="4" Padding="8,4">
+            <StackPanel>
+                <TextBlock x:Name="WindowHighlightTitle" Foreground="#FFFFFF" FontSize="12"
+                           FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="360"/>
+                <TextBlock x:Name="WindowHighlightHint" Text="单击选整窗 · 滚轮/Alt 切换 · Space 截活动窗"
+                           Foreground="#FFB8B8B8" FontSize="10" Margin="0,2,0,0"/>
+            </StackPanel>
+        </Border>
 
         <Rectangle x:Name="SelectionRectangle" Stroke="#FF00B4FF" StrokeThickness="1.5" Visibility="Collapsed"
                    HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>

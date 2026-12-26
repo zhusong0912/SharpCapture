@@ -101,6 +101,20 @@ public partial class App : System.Windows.Application
         // 9. 后台静默检查远程更新（失败不打扰；发现新版本用托盘气泡提示）
         if (_config.ShowTrayIcon)
             _ = CheckUpdatesOnStartupAsync();
+
+        // 10. 后台静默上报匿名启动计数（每天最多一次，可在设置页关闭）
+        _ = ReportUsageStatsAsync();
+    }
+
+    /// <summary>延迟几秒上报最小化匿名统计，失败静默忽略，不影响启动与使用</summary>
+    private async Task ReportUsageStatsAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            if (_config != null) await UsageStatsService.ReportIfNeededAsync(_config);
+        }
+        catch { /* 后台统计失败静默忽略 */ }
     }
 
     /// <summary>启动后延迟几秒检查 GitHub Releases，有新版本时通过托盘气泡提示</summary>
@@ -536,6 +550,12 @@ public partial class App : System.Windows.Application
             }
 
             var window = new OcrResultWindow();
+            window.TranslateRequested += text =>
+                _ = Dispatcher.InvokeAsync(async () =>
+                {
+                    window.Close();
+                    await RunTextTranslateAsync(text);
+                });
             window.Show();
             window.Activate();
 

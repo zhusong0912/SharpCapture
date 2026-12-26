@@ -38,7 +38,7 @@ public partial class TranslateWindow : Window
         InitializeComponent();
         ResultsItems.ItemsSource = _cards;
         Topmost = _pinned;
-        PinButton.Content = _pinned ? "已置顶" : "置顶";
+        ApplyPinState();
         _idleHint = _pinned ? "" : "点击窗口外自动关闭";
 
         InitLanguageCombos();
@@ -95,7 +95,7 @@ public partial class TranslateWindow : Window
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         Topmost = _pinned;
-        PinButton.Content = _pinned ? "已置顶" : "置顶";
+        ApplyPinState();
         _idleHint = _pinned ? "" : "点击窗口外自动关闭";
         HintText.Text = _idleHint;
         Activate();
@@ -390,11 +390,21 @@ public partial class TranslateWindow : Window
         }
     }
 
+    private void ApplyPinState()
+    {
+        PinButton.Foreground = new SolidColorBrush(_pinned
+            ? System.Windows.Media.Color.FromRgb(0x0A, 0x84, 0xFF)
+            : System.Windows.Media.Color.FromRgb(0x77, 0x77, 0x77));
+        PinButton.ToolTip = _pinned
+            ? "取消置顶（恢复点击窗口外自动关闭）"
+            : "置顶窗口（置顶后点击窗口外不会自动关闭）";
+    }
+
     private void PinButton_Click(object sender, RoutedEventArgs e)
     {
         _pinned = !_pinned;
         Topmost = _pinned;
-        PinButton.Content = _pinned ? "已置顶" : "置顶";
+        ApplyPinState();
         _idleHint = _pinned ? "" : "点击窗口外自动关闭";
         HintText.Text = _idleHint;
     }

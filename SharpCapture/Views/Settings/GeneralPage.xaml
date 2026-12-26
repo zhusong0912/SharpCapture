@@ -41,6 +41,16 @@
                 </StackPanel>
             </Border>
 
+            <Border x:Name="CardPrivacy" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="匿名使用统计" Style="{StaticResource CardTitle}"/>
+                    <local:SettingRow x:Name="RowUsageStats" Title="发送匿名启动计数"
+                        Description="仅上报一个随机生成的匿名编号与版本号，用于统计安装量和活跃人数。不收集截图、文字、文件、窗口标题或硬件信息，可随时关闭。">
+                        <CheckBox x:Name="ChkUsageStats" Style="{StaticResource ToggleSwitch}"/>
+                    </local:SettingRow>
+                </StackPanel>
+            </Border>
+
             <Border x:Name="CardVersion" Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Text="版本信息" Style="{StaticResource CardTitle}"/>

@@ -76,10 +76,19 @@ public partial class CaptureOverlayWindow : Window
     private System.Windows.Point _dragStartDip;
     private double _origLeft, _origTop, _origW, _origH;
 
-    // 悬停窗口（物理像素）
+    // 悬停窗口（物理像素）与候选列表（Alt / 滚轮穿透切换）
     private System.Drawing.Rectangle? _hoverWindowPhys;
+    private WindowCandidate? _hoverCandidate;
+    private List<WindowCandidate> _hoverCandidates = new();
     private int _hoverQueryX = int.MinValue;
     private int _hoverQueryY = int.MinValue;
+    private int _cycleOffset;
+    private int _cycleBaseX = int.MinValue;
+    private int _cycleBaseY = int.MinValue;
+
+    // 框选边缘吸附：截图期间窗口位置基本不变，缓存候选窗口列表
+    private List<WindowCandidate> _snapWindows = new();
+    private const double SnapThresholdDip = 7.0;
 
     // 放大镜
     private ImageBrush? _magnifierBrush;
@@ -186,6 +195,9 @@ public partial class CaptureOverlayWindow : Window
         };
         MagnifierImage.Fill = _magnifierBrush;
 
+        // 缓存当前可见窗口列表，用于框选时边缘智能吸附
+        _snapWindows = WindowDetector.GetVisibleWindows(_physicalBounds);
+
         Activate();
         Focus();
     }
@@ -212,6 +224,7 @@ public partial class CaptureOverlayWindow : Window
         EditImage.Visibility = Visibility.Collapsed;
         EditBorder.Visibility = Visibility.Collapsed;
         WindowHighlight.Visibility = Visibility.Collapsed;
+        WindowHighlightTip.Visibility = Visibility.Collapsed;
         // 注意：这里不能清掉 _hoverWindowPhys / 缓存坐标——单击选窗依赖按下时命中的窗口，
         // 清掉会导致鼠标没移动的单击取不到悬停窗口而被当成取消。
 
@@ -302,9 +315,10 @@ public partial class CaptureOverlayWindow : Window
         if (_isSelecting)
         {
             _endDip = p;
-            var left = Math.Min(_startDip.X, p.X);
-            var top = Math.Min(_startDip.Y, p.Y);
-            SetSelectionVisual(left, top, Math.Abs(p.X - _startDip.X), Math.Abs(p.Y - _startDip.Y));
+            var disableSnap = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            var (left, top, width, height, snapped) = ComputeSnappedSelection(_startDip, p, disableSnap);
+            SetSelectionVisual(left, top, width, height);
+            ApplySnapHighlight(snapped, disableSnap);
             UpdateMagnifier(p);
             UpdateCrosshair(p);
             return;
@@ -343,13 +357,9 @@ public partial class CaptureOverlayWindow : Window
         ReleaseMouseCapture();
         _endDip = p;
 
-        var left = Math.Min(_startDip.X, _endDip.X);
-        var top = Math.Min(_startDip.Y, _endDip.Y);
-        var w = Math.Abs(_endDip.X - _startDip.X);
-        var h = Math.Abs(_endDip.Y - _startDip.Y);
-
         // 几乎没拖动 → 视为单击：若点中窗口则选中整窗，否则取消
-        if (w < 3 || h < 3)
+        // 注意用原始拖动距离判定，避免边缘吸附把「没拖动」凑成有效宽高
+        if (Math.Abs(_endDip.X - _startDip.X) < 3 || Math.Abs(_endDip.Y - _startDip.Y) < 3)
         {
             UpdateWindowHover(p);
             if (_hoverWindowPhys is System.Drawing.Rectangle hw)
@@ -361,6 +371,8 @@ public partial class CaptureOverlayWindow : Window
             return;
         }
 
+        var disableSnap = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var (left, top, w, h, _) = ComputeSnappedSelection(_startDip, p, disableSnap);
         var phys = DipRectToPhysical(left, top, w, h);
         if (phys.Width < 2 || phys.Height < 2)
         {
@@ -793,24 +805,87 @@ public partial class CaptureOverlayWindow : Window
     {
         if (_stage != Stage.Selecting || _physicalBounds.Width <= 0 || ActualWidth <= 0) return;
         var phys = DipToPhysicalPoint(dip);
-        if (Math.Abs(phys.X - _hoverQueryX) < 2 && Math.Abs(phys.Y - _hoverQueryY) < 2)
+        // 按住 Alt 时自动穿透一层，松开恢复；滚轮则持久切换
+        var effectiveOffset = (Keyboard.Modifiers & ModifierKeys.Alt) != 0
+            ? Math.Max(1, _cycleOffset) : _cycleOffset;
+
+        if (_hoverCandidates.Count > 0 && Math.Abs(phys.X - _hoverQueryX) < 2 && Math.Abs(phys.Y - _hoverQueryY) < 2)
         {
+            if (effectiveOffset != 0)
+                ApplyHoverCandidate(effectiveOffset);
+            else
+                ApplyHoverVisual();
+            return;
+        }
+
+        // 鼠标换到别处时重置滚轮穿透偏移，避免跨区域仍停留在下层窗口
+        if (_cycleBaseX != int.MinValue)
+        {
+            var dx = phys.X - _cycleBaseX;
+            var dy = phys.Y - _cycleBaseY;
+            if (dx * dx + dy * dy > 32 * 32)
+            {
+                _cycleOffset = 0;
+                _cycleBaseX = phys.X;
+                _cycleBaseY = phys.Y;
+            }
+        }
+        else
+        {
+            _cycleBaseX = phys.X;
+            _cycleBaseY = phys.Y;
+        }
+
+        _hoverQueryX = phys.X;
+        _hoverQueryY = phys.Y;
+        _hoverCandidates = WindowDetector.GetCandidatesAt(phys.X, phys.Y);
+        ApplyHoverCandidate(effectiveOffset);
+    }
+
+    private void ApplyHoverCandidate(int offset)
+    {
+        if (_hoverCandidates.Count == 0)
+        {
+            _hoverCandidate = null;
+            _hoverWindowPhys = null;
             ApplyHoverVisual();
             return;
         }
-        _hoverQueryX = phys.X;
-        _hoverQueryY = phys.Y;
-        _hoverWindowPhys = WindowDetector.TryGetWindowAt(phys.X, phys.Y, out var r) ? r : null;
+        var idx = Math.Clamp(offset, 0, _hoverCandidates.Count - 1);
+        _hoverCandidate = _hoverCandidates[idx];
+        _hoverWindowPhys = _hoverCandidate.Bounds;
         ApplyHoverVisual();
     }
 
-    private void ApplyHoverVisual()
+    /// <summary>滚轮 / Alt 穿透切换鼠标下重叠的窗口</summary>
+    private void CycleWindowHover(int delta)
     {
-        if (_stage != Stage.Selecting || _hoverWindowPhys is not System.Drawing.Rectangle r)
+        if (_stage != Stage.Selecting || _physicalBounds.Width <= 0 || ActualWidth <= 0) return;
+        var phys = DipToPhysicalPoint(Mouse.GetPosition(this));
+        if (_hoverQueryX == int.MinValue || _hoverCandidates.Count == 0 ||
+            Math.Abs(phys.X - _hoverQueryX) > 2 || Math.Abs(phys.Y - _hoverQueryY) > 2)
         {
-            WindowHighlight.Visibility = Visibility.Collapsed;
-            return;
+            _hoverCandidates = WindowDetector.GetCandidatesAt(phys.X, phys.Y);
+            _hoverQueryX = phys.X;
+            _hoverQueryY = phys.Y;
+            _cycleBaseX = phys.X;
+            _cycleBaseY = phys.Y;
         }
+        if (_hoverCandidates.Count == 0) return;
+        _cycleOffset = Math.Clamp(_cycleOffset + delta, 0, _hoverCandidates.Count - 1);
+        ApplyHoverCandidate(_cycleOffset);
+    }
+
+    private void Window_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_stage != Stage.Selecting) return;
+        if (IsAncestor(ToolBar, e.OriginalSource as DependencyObject)) return;
+        e.Handled = true;
+        CycleWindowHover(e.Delta < 0 ? 1 : -1);
+    }
+
+    private void ApplyHighlightBox(System.Drawing.Rectangle r, string title, string hint)
+    {
         var tl = PhysicalToDip(r.Left, r.Top);
         var br = PhysicalToDip(r.Right, r.Bottom);
         var left = Math.Max(0, tl.X);
@@ -819,6 +894,102 @@ public partial class CaptureOverlayWindow : Window
         WindowHighlight.Width = Math.Max(0, br.X - left);
         WindowHighlight.Height = Math.Max(0, br.Y - top);
         WindowHighlight.Visibility = Visibility.Visible;
+
+        WindowHighlightTitle.Text = TruncateTitle(title, 42);
+        WindowHighlightTitle.Visibility = !string.IsNullOrWhiteSpace(title) && title != "(无标题窗口)"
+            ? Visibility.Visible : Visibility.Collapsed;
+        WindowHighlightHint.Text = hint;
+        // 优先放在高亮框上方；空间不足则放在框内左上角
+        var tipY = top >= 48 ? top - 46 : top + 4;
+        var tipX = Math.Min(Math.Max(0, left), Math.Max(0, ActualWidth - 380));
+        WindowHighlightTip.Margin = new Thickness(tipX, Math.Max(0, tipY), 0, 0);
+        WindowHighlightTip.Visibility = Visibility.Visible;
+    }
+
+    private static string TruncateTitle(string title, int max)
+        => title.Length <= max ? title : title[..max] + "…";
+
+    private void ApplyHoverVisual()
+    {
+        if (_stage != Stage.Selecting || _hoverWindowPhys is not System.Drawing.Rectangle r)
+        {
+            WindowHighlight.Visibility = Visibility.Collapsed;
+            WindowHighlightTip.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var hint = _hoverCandidates.Count > 1
+            ? $"单击选整窗 · 滚轮/Alt 切换({_hoverCandidates.Count} 层) · Space 截活动窗"
+            : "单击选整窗 · Space 截活动窗";
+        ApplyHighlightBox(r, _hoverCandidate?.DisplayName ?? "(无标题窗口)", hint);
+    }
+
+    /// <summary>框选时靠近窗口边缘自动贴合（至少命中两条边才生效；按住 Shift 临时关闭）</summary>
+    private (double Left, double Top, double Width, double Height, WindowCandidate? Snapped)
+        ComputeSnappedSelection(System.Windows.Point start, System.Windows.Point end, bool disableSnap)
+    {
+        var left = Math.Min(start.X, end.X);
+        var top = Math.Min(start.Y, end.Y);
+        var right = Math.Max(start.X, end.X);
+        var bottom = Math.Max(start.Y, end.Y);
+        if (disableSnap || ActualWidth <= 0 || ActualHeight <= 0 || _snapWindows.Count == 0)
+            return (left, top, right - left, bottom - top, null);
+
+        WindowCandidate? best = null;
+        int bestEdges = 0;
+        double bestCost = double.MaxValue;
+        double bl = left, bt = top, br = right, bb = bottom;
+
+        foreach (var win in _snapWindows)
+        {
+            var tl = PhysicalToDip(win.Bounds.Left, win.Bounds.Top);
+            var rb = PhysicalToDip(win.Bounds.Right, win.Bounds.Bottom);
+            int edges = 0;
+            double cost = 0;
+            double nLeft = left, nTop = top, nRight = right, nBottom = bottom;
+
+            if (Math.Abs(left - tl.X) <= SnapThresholdDip) { nLeft = tl.X; edges++; cost += Math.Abs(left - tl.X); }
+            if (Math.Abs(top - tl.Y) <= SnapThresholdDip) { nTop = tl.Y; edges++; cost += Math.Abs(top - tl.Y); }
+            if (Math.Abs(right - rb.X) <= SnapThresholdDip) { nRight = rb.X; edges++; cost += Math.Abs(right - rb.X); }
+            if (Math.Abs(bottom - rb.Y) <= SnapThresholdDip) { nBottom = rb.Y; edges++; cost += Math.Abs(bottom - rb.Y); }
+
+            if (edges > bestEdges || (edges == bestEdges && edges > 0 && cost < bestCost))
+            {
+                bestEdges = edges;
+                bestCost = cost;
+                best = win;
+                bl = nLeft; bt = nTop; br = nRight; bb = nBottom;
+            }
+        }
+        if (bestEdges < 2) return (left, top, right - left, bottom - top, null);
+        return (bl, bt, Math.Max(1, br - bl), Math.Max(1, bb - bt), best);
+    }
+
+    private void ApplySnapHighlight(WindowCandidate? snapped, bool disableSnap)
+    {
+        if (snapped == null || disableSnap)
+        {
+            WindowHighlight.Visibility = Visibility.Collapsed;
+            WindowHighlightTip.Visibility = Visibility.Collapsed;
+            return;
+        }
+        ApplyHighlightBox(snapped.Bounds, "已贴合：" + snapped.DisplayName,
+            "松开左键完成选取 · 按住 Shift 可关闭吸附微调");
+    }
+
+    /// <summary>一键截取触发截图前的前台窗口</summary>
+    private void SelectForegroundWindow()
+    {
+        if (WindowDetector.TryGetWindowByHandle(InitialForegroundWindow, out var r, out _))
+        {
+            EnterAdjustFromPhysical(r);
+            return;
+        }
+        if (_hoverWindowPhys is System.Drawing.Rectangle hw)
+        {
+            EnterAdjustFromPhysical(hw);
+            return;
+        }
+        SelectFullScreen();
     }
 
     // ==================== 阶段三：标注 ====================
@@ -1640,6 +1811,21 @@ public partial class CaptureOverlayWindow : Window
             {
                 e.Handled = true;
                 SelectFullScreen();
+                return;
+            }
+            // Space：一键截取触发截图前的前台窗口
+            if (e.Key == Key.Space)
+            {
+                e.Handled = true;
+                SelectForegroundWindow();
+                return;
+            }
+            // Alt：穿透到鼠标下的下一层窗口
+            if (e.Key == Key.LeftAlt || e.Key == Key.RightAlt)
+            {
+                e.Handled = true;
+                CycleWindowHover(1);
+                return;
             }
             return;
         }

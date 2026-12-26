@@ -25,6 +25,15 @@ public sealed class AppConfig
     /// <summary>更新包下载源：auto（Gitee 优先）/ gitee / github / ghproxy / ghfast</summary>
     public string UpdateDownloadSource { get; set; } = "auto";
 
+    /// <summary>是否发送最小化匿名使用统计（仅随机 ID + 版本号，可在设置页关闭）</summary>
+    public bool AnonymousStatsEnabled { get; set; } = true;
+
+    /// <summary>匿名安装 ID：首次启动时随机生成，与设备/账号无关，可随时重置</summary>
+    public string StatsInstallId { get; set; } = string.Empty;
+
+    /// <summary>最近一次成功上报的日期（yyyy-MM-dd），每天最多上报一次</summary>
+    public string StatsLastReportDate { get; set; } = string.Empty;
+
     // ===== 翻译 =====
     public string TranslateEngine { get; set; } = "QwenGguf";
     public string OcrLanguage { get; set; } = "ch";
