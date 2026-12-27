@@ -103,8 +103,8 @@
     <Geometry x:Key="IcoCopy">M5,5 L13,5 L13,13 L5,13 Z M3,11 L2,11 L2,2 L11,2 L11,3</Geometry>
     <!-- 保存：软盘 -->
     <Geometry x:Key="IcoSave">M2,2 L11,2 L14,5 L14,14 L2,14 Z M5,2 L5,6 L11,6 L11,2 M5,14 L5,9 L11,9 L11,14</Geometry>
-    <!-- 贴图：图钉/窗口 -->
-    <Geometry x:Key="IcoPin">M3,3 L13,3 L13,11 L3,11 Z M8,11 L8,15</Geometry>
+    <!-- 贴图：与标题栏置顶按钮同一造型的图钉（缩放到 16x16 视口，描边风格） -->
+    <Geometry x:Key="IcoPin">M8.7,8 V2.7 H9.3 V1.3 H5.3 V2.7 H6 V8 L4.7,9.3 V10.7 H7.5 V14.7 H8.5 V10.7 H11.3 V9.3 Z</Geometry>
     <!-- 翻译：文A -->
     <Geometry x:Key="IcoTranslate">M2,3 L8,3 M5,3 L5,5 C5,7 4,8.5 2.5,9.5 M3,6 C3.5,8 5,9 6.5,9.5 M9,13 L12,6 L15,13 M10,10.5 L14,10.5</Geometry>
     <!-- 文本识别 OCR：扫描框四角 + 文本行 -->

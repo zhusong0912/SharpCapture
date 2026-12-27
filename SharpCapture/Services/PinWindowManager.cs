@@ -14,10 +14,11 @@ public sealed class PinWindowManager
     /// <summary>当前贴图数量</summary>
     public int Count => _windows.Count;
 
-    /// <summary>新建贴图窗并显示</summary>
-    public PinWindow Create(System.Drawing.Bitmap bitmap, double opacity)
+    /// <summary>新建贴图窗并显示；physicalRegion 为选区整屏物理坐标，空则按系统默认位置</summary>
+    public PinWindow Create(System.Drawing.Bitmap bitmap, double opacity,
+        System.Drawing.Rectangle? physicalRegion = null)
     {
-        var win = new PinWindow(bitmap, opacity);
+        var win = new PinWindow(bitmap, opacity, physicalRegion);
         _windows.Add(win);
         win.Closed += (_, _) => _windows.Remove(win);
         win.Show();

@@ -12,6 +12,12 @@ namespace SharpCapture.Services;
 /// 默认 models/v5/ 自带 latin（英文）识别器；中文识别器需额外下载，
 /// 存在则用中文，否则回退 latin（此时中文截图会识别不准，由上层提示）。
 /// </summary>
+/// <summary>单个字符（或词）的识别框；TextIndex 为在所属文本行中的起始字符下标</summary>
+public sealed record OcrCharBox(string Text, System.Drawing.Rectangle Bounds, int TextIndex);
+
+/// <summary>带位置信息的识别文本行与字符级文本框（坐标单位：输入位图物理像素）</summary>
+public sealed record OcrTextLine(string Text, System.Drawing.Rectangle Bounds, IReadOnlyList<OcrCharBox> Chars);
+
 public sealed class OcrService : IDisposable
 {
     /// <summary>调试输出总开关：写 %APPDATA%\SharpCapture\ocr_debug\ 下的日志与画框图</summary>
@@ -98,6 +104,90 @@ public sealed class OcrService : IDisposable
         if (EnableDebugOutput)
             WriteDebugOutput(skBitmap, result, lines, dropped);
         return new OcrResult(string.Join(Environment.NewLine, lines));
+    }
+
+    /// <summary>贴图文字层专用：同时返回字符级框，让高亮与选区贴合实际字形。</summary>
+    private static readonly RapidOcrOptions LineOptions = OcrOptions with
+    {
+        ReturnWordBox = true,
+        ReturnSingleCharBox = true,
+    };
+
+    /// <summary>识别位图并返回带文本框坐标的文本行（供贴图叠加透明可选文字层）。</summary>
+    public IReadOnlyList<OcrTextLine> RecognizeLines(Bitmap bitmap)
+    {
+        if (!_initialized || _ocr == null)
+            throw new InvalidOperationException("OCR 服务未初始化。");
+
+        using var skBitmap = ToSkBitmap(bitmap);
+        var result = _ocr.Detect(skBitmap, LineOptions);
+        var lines = new List<OcrTextLine>();
+        foreach (var block in result.TextBlocks)
+        {
+            if (string.IsNullOrWhiteSpace(block.Text)) continue;
+            var avg = block.CharScores is { Length: > 0 } scores ? scores.Average() : 1f;
+            if (avg < EffectiveTextScore) continue;
+            var pts = block.BoxPoints;
+            if (pts is not { Length: >= 4 }) continue;
+            var l = pts.Min(p => p.X);
+            var t = pts.Min(p => p.Y);
+            var r = pts.Max(p => p.X);
+            var b = pts.Max(p => p.Y);
+            if (r <= l || b <= t) continue;
+            var bounds = System.Drawing.Rectangle.FromLTRB(l, t, r, b);
+            lines.Add(new OcrTextLine(block.Text, bounds, BuildCharBoxes(block, bounds)));
+        }
+        // 按视觉从上到下排序，保证跨行拖选的拼接顺序与屏幕一致
+        lines.Sort((a, b) => a.Bounds.Top.CompareTo(b.Bounds.Top));
+        return lines;
+    }
+
+    /// <summary>
+    /// 从 RapidOcrNet 的 WordResults 提取字符级框；若字级框缺失则按行框均分兜底。
+    /// 空格通常不产生 WordBox，复制时直接按行文本切片，因此不会漏空格。
+    /// </summary>
+    private static IReadOnlyList<OcrCharBox> BuildCharBoxes(TextBlock block, System.Drawing.Rectangle lineBounds)
+    {
+        var text = block.Text;
+        var chars = new List<OcrCharBox>();
+        var words = block.WordResults;
+        if (words is { Length: > 0 })
+        {
+            var search = 0;
+            foreach (var word in words)
+            {
+                if (string.IsNullOrEmpty(word.Text)) continue;
+                var p = word.BoxPoints;
+                if (p is not { Length: >= 4 }) continue;
+                var l = p.Min(q => q.X);
+                var t = p.Min(q => q.Y);
+                var r = p.Max(q => q.X);
+                var b = p.Max(q => q.Y);
+                if (r <= l || b <= t) continue;
+                var idx = text.IndexOf(word.Text, Math.Min(search, Math.Max(0, text.Length - 1)),
+                    StringComparison.Ordinal);
+                if (idx < 0) idx = text.IndexOf(word.Text, StringComparison.Ordinal);
+                if (idx < 0) idx = Math.Min(search, Math.Max(0, text.Length - 1));
+                search = Math.Min(text.Length, idx + word.Text.Length);
+                chars.Add(new OcrCharBox(word.Text,
+                    System.Drawing.Rectangle.FromLTRB(l, t, r, b), idx));
+            }
+            chars.Sort((a, b) => a.TextIndex.CompareTo(b.TextIndex));
+        }
+
+        if (chars.Count == 0)
+        {
+            var count = Math.Max(1, text.Length);
+            var w = lineBounds.Width / (double)count;
+            for (var i = 0; i < text.Length; i++)
+            {
+                chars.Add(new OcrCharBox(text[i].ToString(),
+                    new System.Drawing.Rectangle(
+                        (int)Math.Round(lineBounds.X + i * w), lineBounds.Y,
+                        Math.Max(1, (int)Math.Round(w)), lineBounds.Height), i));
+            }
+        }
+        return chars;
     }
 
     /// <summary>按 EffectiveTextScore 过滤候选块，与 RapidOcrNet 内置过滤规则保持一致。</summary>

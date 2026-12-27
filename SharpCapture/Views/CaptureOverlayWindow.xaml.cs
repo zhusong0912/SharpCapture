@@ -116,6 +116,7 @@ public partial class CaptureOverlayWindow : Window
     private bool _updatingThicknessUi;
     private int _numberSeed;
     private bool _drawing;
+    private bool _editSelectionResizing; // Editing 阶段正在拖选区 8 个控制点调整裁剪范围
     private System.Windows.Point _textTargetDip;
 
     // 工具栏拖动与智能停靠（均为相对窗口的 DIP 坐标）
@@ -293,7 +294,7 @@ public partial class CaptureOverlayWindow : Window
     private void Window_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         // 鼠标悬停工具栏时不要改写窗口级光标，让工具栏自身的箭头/手型/文本光标生效
-        if (!_drawing && _anchorEditMode == AnchorEditMode.None &&
+        if (!_drawing && !_editSelectionResizing && _anchorEditMode == AnchorEditMode.None &&
             IsAncestor(ToolBar, e.OriginalSource as DependencyObject))
             return;
 
@@ -417,7 +418,7 @@ public partial class CaptureOverlayWindow : Window
                 return;
             default:
                 var result = BuildResult();
-                ActionRequested?.Invoke(this, new CaptureActionEventArgs(action, result));
+                ActionRequested?.Invoke(this, new CaptureActionEventArgs(action, result, phys));
                 Finish();
                 return;
         }
@@ -505,9 +506,21 @@ public partial class CaptureOverlayWindow : Window
             return;
         }
 
+        ComputeAdjustedSelection(p, out var left, out var top, out var width, out var height);
+        _selTopLeftDip = new System.Windows.Point(left, top);
+        _selWidthDip = width;
+        _selHeightDip = height;
+        SetSelectionVisual(left, top, width, height);
+        UpdateHandles();
+    }
+
+    /// <summary>按当前拖拽模式计算调整后的选区（DIP，对齐整数，Adjust 与 Editing 共用）</summary>
+    private void ComputeAdjustedSelection(System.Windows.Point p,
+        out double left, out double top, out double width, out double height)
+    {
         var dx = p.X - _dragStartDip.X;
         var dy = p.Y - _dragStartDip.Y;
-        double left = _origLeft, top = _origTop, right = _origLeft + _origW, bottom = _origTop + _origH;
+        double l = _origLeft, t = _origTop, r = _origLeft + _origW, b = _origTop + _origH;
         const double min = MinSelectionDip;
 
         switch (_dragMode)
@@ -515,49 +528,47 @@ public partial class CaptureOverlayWindow : Window
             case DragMode.Move:
                 var nl = Math.Clamp(_origLeft + dx, 0, Math.Max(0, ActualWidth - _origW));
                 var nt = Math.Clamp(_origTop + dy, 0, Math.Max(0, ActualHeight - _origH));
-                left = nl; top = nt; right = nl + _origW; bottom = nt + _origH;
+                l = nl; t = nt; r = nl + _origW; b = nt + _origH;
                 break;
             case DragMode.ResizeN:
-                top = Math.Clamp(_origTop + dy, 0, bottom - min);
+                t = Math.Clamp(_origTop + dy, 0, b - min);
                 break;
             case DragMode.ResizeS:
-                bottom = Math.Clamp(_origTop + _origH + dy, top + min, ActualHeight);
+                b = Math.Clamp(_origTop + _origH + dy, t + min, ActualHeight);
                 break;
             case DragMode.ResizeW:
-                left = Math.Clamp(_origLeft + dx, 0, right - min);
+                l = Math.Clamp(_origLeft + dx, 0, r - min);
                 break;
             case DragMode.ResizeE:
-                right = Math.Clamp(_origLeft + _origW + dx, left + min, ActualWidth);
+                r = Math.Clamp(_origLeft + _origW + dx, l + min, ActualWidth);
                 break;
             case DragMode.ResizeNW:
-                left = Math.Clamp(_origLeft + dx, 0, right - min);
-                top = Math.Clamp(_origTop + dy, 0, bottom - min);
+                l = Math.Clamp(_origLeft + dx, 0, r - min);
+                t = Math.Clamp(_origTop + dy, 0, b - min);
                 break;
             case DragMode.ResizeNE:
-                right = Math.Clamp(_origLeft + _origW + dx, left + min, ActualWidth);
-                top = Math.Clamp(_origTop + dy, 0, bottom - min);
+                r = Math.Clamp(_origLeft + _origW + dx, l + min, ActualWidth);
+                t = Math.Clamp(_origTop + dy, 0, b - min);
                 break;
             case DragMode.ResizeSW:
-                left = Math.Clamp(_origLeft + dx, 0, right - min);
-                bottom = Math.Clamp(_origTop + _origH + dy, top + min, ActualHeight);
+                l = Math.Clamp(_origLeft + dx, 0, r - min);
+                b = Math.Clamp(_origTop + _origH + dy, t + min, ActualHeight);
                 break;
             case DragMode.ResizeSE:
-                right = Math.Clamp(_origLeft + _origW + dx, left + min, ActualWidth);
-                bottom = Math.Clamp(_origTop + _origH + dy, top + min, ActualHeight);
+                r = Math.Clamp(_origLeft + _origW + dx, l + min, ActualWidth);
+                b = Math.Clamp(_origTop + _origH + dy, t + min, ActualHeight);
                 break;
         }
 
         // 对齐整数 DIP（100% 缩放时 1 DIP = 1 物理像素）：避免选区/底图落在半像素上被重采样发糊
-        left = Math.Round(left);
-        top = Math.Round(top);
-        right = Math.Round(right);
-        bottom = Math.Round(bottom);
-
-        _selTopLeftDip = new System.Windows.Point(left, top);
-        _selWidthDip = Math.Max(min, right - left);
-        _selHeightDip = Math.Max(min, bottom - top);
-        SetSelectionVisual(left, top, _selWidthDip, _selHeightDip);
-        UpdateHandles();
+        l = Math.Round(l);
+        t = Math.Round(t);
+        r = Math.Round(r);
+        b = Math.Round(b);
+        left = l;
+        top = t;
+        width = Math.Max(min, r - l);
+        height = Math.Max(min, b - t);
     }
 
     private void UpdateAdjustCursor(System.Windows.Point p)
@@ -623,7 +634,7 @@ public partial class CaptureOverlayWindow : Window
 
     private void UpdateHandles()
     {
-        if (_stage != Stage.Adjust) return;
+        if (_stage is not (Stage.Adjust or Stage.Editing)) return;
         var l = _selTopLeftDip.X;
         var t = _selTopLeftDip.Y;
         var r = l + _selWidthDip;
@@ -1010,12 +1021,7 @@ public partial class CaptureOverlayWindow : Window
         var crop = new System.Drawing.Rectangle(phys.X - _physicalBounds.X, phys.Y - _physicalBounds.Y, phys.Width, phys.Height);
         _workBitmap = _fullScreenBitmap!.Clone(crop, _fullScreenBitmap.PixelFormat);
 
-        EditImage.Margin = new Thickness(_selTopLeftDip.X, _selTopLeftDip.Y, 0, 0);
-        EditImage.Width = _selWidthDip;
-        EditImage.Height = _selHeightDip;
-        EditBorder.Margin = new Thickness(_selTopLeftDip.X, _selTopLeftDip.Y, 0, 0);
-        EditBorder.Width = _selWidthDip;
-        EditBorder.Height = _selHeightDip;
+        UpdateEditVisual();
 
         SelectionRectangle.Visibility = Visibility.Collapsed;
         SizeTip.Visibility = Visibility.Collapsed;
@@ -1032,9 +1038,64 @@ public partial class CaptureOverlayWindow : Window
         RenderCurrent();
 
         _stage = Stage.Editing;
+        // 编辑阶段仍显示选区 8 个控制点：画了箭头等内容后也能继续调整裁剪边框
+        SetHandlesVisible(true);
+        UpdateHandles();
         ToolBar.Visibility = Visibility.Visible;
         PositionToolbar();
         Cursor = Cursors.Arrow;
+    }
+
+    /// <summary>同步编辑预览图与边框的显示区域</summary>
+    private void UpdateEditVisual()
+    {
+        EditImage.Margin = new Thickness(_selTopLeftDip.X, _selTopLeftDip.Y, 0, 0);
+        EditImage.Width = _selWidthDip;
+        EditImage.Height = _selHeightDip;
+        EditBorder.Margin = new Thickness(_selTopLeftDip.X, _selTopLeftDip.Y, 0, 0);
+        EditBorder.Width = _selWidthDip;
+        EditBorder.Height = _selHeightDip;
+    }
+
+    /// <summary>
+    /// Editing 阶段拖 8 个控制点：从原整屏图重新裁剪，并把已画标注按整屏坐标平移到新裁剪图，
+    /// 这样画了箭头等内容后仍可自由调整选区边框，且标注不会错位。
+    /// </summary>
+    private void ApplyEditSelectionResize(System.Windows.Point p)
+    {
+        ComputeAdjustedSelection(p, out var left, out var top, out var width, out var height);
+        var oldPhys = DipRectToPhysical(_selTopLeftDip.X, _selTopLeftDip.Y, _selWidthDip, _selHeightDip);
+        var newPhys = DipRectToPhysical(left, top, width, height);
+        if (newPhys.Width < 2 || newPhys.Height < 2 || newPhys == oldPhys) return;
+
+        var crop = new System.Drawing.Rectangle(newPhys.X - _physicalBounds.X, newPhys.Y - _physicalBounds.Y,
+            newPhys.Width, newPhys.Height);
+        crop.Intersect(new System.Drawing.Rectangle(0, 0, _fullScreenBitmap!.Width, _fullScreenBitmap.Height));
+        if (crop.Width < 1 || crop.Height < 1) return;
+
+        var newWork = _fullScreenBitmap.Clone(crop, _fullScreenBitmap.PixelFormat);
+        var shiftX = oldPhys.X - newPhys.X;
+        var shiftY = oldPhys.Y - newPhys.Y;
+        foreach (var a in _actions)
+        {
+            a.X1 += shiftX;
+            a.Y1 += shiftY;
+            a.X2 += shiftX;
+            a.Y2 += shiftY;
+            if (a.Points.Count > 0)
+                for (var i = 0; i < a.Points.Count; i++)
+                    a.Points[i] = new System.Drawing.Point(a.Points[i].X + shiftX, a.Points[i].Y + shiftY);
+        }
+        _redoActions.Clear();
+
+        _workBitmap?.Dispose();
+        _workBitmap = newWork;
+        _selTopLeftDip = new System.Windows.Point(left, top);
+        _selWidthDip = width;
+        _selHeightDip = height;
+        UpdateEditVisual();
+        UpdateHandles();
+        RenderCurrent();
     }
 
     private void EnsureWorkBitmap()
@@ -1161,6 +1222,19 @@ public partial class CaptureOverlayWindow : Window
         if (IsAncestor(TextInputBox, e.OriginalSource as DependencyObject)) return;
 
         var dip = e.GetPosition(this);
+
+        // 优先命中选区 8 个控制点：即使已画箭头/文字，也能继续调整裁剪边框（允许点到边框外侧半个控制点）
+        var resizeMode = HitTestHandle(dip);
+        if (resizeMode != DragMode.None)
+        {
+            _editSelectionResizing = true;
+            _selectedAction = null;
+            _anchorEditMode = AnchorEditMode.None;
+            BeginAdjustDrag(resizeMode, dip);
+            RenderCurrent();
+            return;
+        }
+
         if (dip.X < _selTopLeftDip.X || dip.Y < _selTopLeftDip.Y ||
             dip.X > _selTopLeftDip.X + _selWidthDip || dip.Y > _selTopLeftDip.Y + _selHeightDip)
             return;
@@ -1278,6 +1352,21 @@ public partial class CaptureOverlayWindow : Window
     private void HandleEditMouseMove(System.Windows.Input.MouseEventArgs e)
     {
         var dip = e.GetPosition(this);
+
+        if (_editSelectionResizing)
+        {
+            ApplyEditSelectionResize(dip);
+            return;
+        }
+
+        // 悬停选区控制点时给出缩放光标，提示边框仍可调整
+        var selResize = HitTestHandle(dip);
+        if (selResize != DragMode.None)
+        {
+            Cursor = CursorForMode(selResize);
+            return;
+        }
+
         var phys = ToPhysicalPixel(dip);
 
         // 拖动锚点或整体移动已选中的箭头
@@ -1407,6 +1496,15 @@ public partial class CaptureOverlayWindow : Window
 
     private void HandleEditMouseUp(MouseButtonEventArgs e)
     {
+        if (_editSelectionResizing)
+        {
+            _editSelectionResizing = false;
+            _dragMode = DragMode.None;
+            Cursor = Cursors.Arrow;
+            PositionToolbar();
+            ReleaseMouseCapture();
+            return;
+        }
         if (_anchorEditMode != AnchorEditMode.None)
         {
             _anchorEditMode = AnchorEditMode.None;
@@ -1692,7 +1790,7 @@ public partial class CaptureOverlayWindow : Window
                 break;
             case "Pin":
             case "Translate":
-                ActionRequested?.Invoke(this, new CaptureActionEventArgs(tag, BuildResult()));
+                ActionRequested?.Invoke(this, new CaptureActionEventArgs(tag, BuildResult(), GetSelectionPhysicalRect()));
                 Finish();
                 break;
             case "Scroll":
@@ -2120,11 +2218,15 @@ public sealed class CaptureActionEventArgs : EventArgs
     public string Action { get; }
     /// <summary>最终合成图（含标注），所有权已移交，接收方负责释放</summary>
     public System.Drawing.Bitmap Image { get; }
+    /// <summary>选区在整屏中的物理像素矩形（供贴图精准显示在原截屏位置）</summary>
+    public System.Drawing.Rectangle? PhysicalRegion { get; }
 
-    public CaptureActionEventArgs(string action, System.Drawing.Bitmap image)
+    public CaptureActionEventArgs(string action, System.Drawing.Bitmap image,
+        System.Drawing.Rectangle? physicalRegion = null)
     {
         Action = action;
         Image = image;
+        PhysicalRegion = physicalRegion;
     }
 }
 

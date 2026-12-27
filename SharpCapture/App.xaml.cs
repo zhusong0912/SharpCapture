@@ -425,7 +425,7 @@ public partial class App : System.Windows.Application
         switch (args.Action)
         {
             case "Pin":
-                _pinManager?.Create(args.Image, _config?.PinOpacity ?? 0.9);
+                _pinManager?.Create(args.Image, _config?.PinOpacity ?? 0.9, args.PhysicalRegion);
                 break;
             case "Translate":
                 // 截图翻译：OCR → 翻译 → 浮窗（后台执行）
@@ -757,6 +757,10 @@ public partial class App : System.Windows.Application
     {
         return _workflow ??= new TranslateWorkflow(_config?.OcrLanguage ?? "ch");
     }
+
+    /// <summary>供贴图窗识别图中文字并叠加可选文本层（与翻译共用同一个 OCR 实例与锁）</summary>
+    internal Task<IReadOnlyList<SharpCapture.Services.OcrTextLine>> RecognizeImageLinesAsync(
+        System.Drawing.Bitmap bitmap) => GetWorkflow().RecognizeLinesAsync(bitmap);
 
     /// <summary>
     /// 首次翻译前检查所需模型。多引擎模式下：

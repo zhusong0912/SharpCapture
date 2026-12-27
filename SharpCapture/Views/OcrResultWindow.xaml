@@ -40,27 +40,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="PinButton" TargetType="Button" BasedOn="{StaticResource TitleBarButton}">
-            <Setter Property="Width" Value="28"/>
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#FF777777"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="5">
-                            <Path Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z"
-                                  Fill="{TemplateBinding Foreground}" Stretch="Uniform" Width="13" Height="13"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#FFDCDCE0"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
         <Style x:Key="CloseButton" TargetType="Button" BasedOn="{StaticResource TitleBarButton}">
             <Setter Property="Width" Value="28"/>
             <Setter Property="Background" Value="Transparent"/>
@@ -120,7 +99,7 @@
                 </Grid>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="PinButton" Style="{StaticResource PinButton}"
+                    <Button x:Name="PinButton" Style="{StaticResource PinIconButton}"
                             ToolTip="置顶窗口（置顶后点击窗口外不会自动关闭）" Click="PinButton_Click"/>
                     <Button x:Name="CloseButton" Content="✕" Style="{StaticResource CloseButton}"
                             ToolTip="关闭 (Esc)" Click="CloseButton_Click"/>

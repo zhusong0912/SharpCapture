@@ -9,6 +9,7 @@
         ResizeMode="NoResize"
         SnapsToDevicePixels="True"
         Loaded="Window_Loaded"
+        Closing="Window_Closing"
         MouseLeftButtonDown="Window_MouseLeftButtonDown"
         MouseWheel="Window_MouseWheel"
         KeyDown="Window_KeyDown"
@@ -18,8 +19,13 @@
         <!-- 图片始终占满客户区（1:1 物理像素显示，不做任何重采样缩放） -->
         <Border x:Name="ImageBorder" Background="Transparent">
             <Border.ContextMenu>
-                <ContextMenu x:Name="PinMenu">
+                <!-- 中文右键菜单（覆盖英文系统下 TextBox 默认的 Cut / Copy / Paste） -->
+                <ContextMenu x:Name="PinMenu" ContextMenuOpening="PinMenu_ContextMenuOpening">
                     <MenuItem Header="复制贴图" Click="CopyButton_Click"/>
+                    <MenuItem x:Name="MiCopySelectedText" Header="复制选中文字" Click="CopySelectedText_Click"/>
+                    <MenuItem x:Name="MiCopyAllText" Header="复制全部识别文字" Click="CopyAllText_Click"/>
+                    <MenuItem x:Name="MiRecognizeText" Header="识别图中文字" Click="RecognizeTextMenuItem_Click"/>
+                    <MenuItem x:Name="MiToggleTopMost" Header="取消置顶" Click="ToggleTopMost_Click"/>
                     <Separator/>
                     <MenuItem Header="关闭贴图" Click="CloseButton_Click"/>
                 </ContextMenu>
@@ -28,9 +34,21 @@
                    RenderOptions.BitmapScalingMode="NearestNeighbor"
                    SnapsToDevicePixels="True"/>
         </Border>
+        <!-- 字符级可选文字层：命中区与高亮矩形按 OCR 字符框生成，空白处仍可拖动贴图 -->
+        <Canvas x:Name="TextOverlay" HorizontalAlignment="Left" VerticalAlignment="Top"
+                MouseLeftButtonDown="TextOverlay_MouseLeftButtonDown"
+                MouseMove="TextOverlay_MouseMove"
+                MouseLeftButtonUp="TextOverlay_MouseLeftButtonUp"
+                LostMouseCapture="TextOverlay_LostMouseCapture"/>
         <!-- 悬停高亮边框：只做视觉叠加，不占布局，不影响图片尺寸 -->
         <Border x:Name="HighlightBorder" BorderBrush="#FF00B4FF" BorderThickness="1"
                 Visibility="Collapsed" IsHitTestVisible="False"/>
+        <!-- 置顶切换按钮：与截屏翻译窗 / 文字识别窗共用同一套图钉样式（蓝=已置顶、灰=未置顶） -->
+        <Button x:Name="TopMostButton" Style="{StaticResource PinIconButton}"
+                HorizontalAlignment="Right" VerticalAlignment="Top"
+                Margin="0,4,34,0" Panel.ZIndex="10"
+                Background="#CCF2F2F2" Foreground="#FF777777" Opacity="0.9"
+                Click="ToggleTopMost_Click" ToolTip="置顶窗口（右键菜单也可切换）"/>
         <!-- 关闭按钮：常驻显示（悬停加深），保证贴图一定能关掉 -->
         <Button x:Name="CloseButton" Content="✕"
                 HorizontalAlignment="Right" VerticalAlignment="Top"

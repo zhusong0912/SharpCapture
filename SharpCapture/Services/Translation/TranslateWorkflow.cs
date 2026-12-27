@@ -375,6 +375,25 @@ public sealed class TranslateWorkflow : IAsyncDisposable
         }
     }
 
+    /// <summary>识别位图并返回带坐标的文本行（供贴图叠加可选文字层；与 OCR 主流程共用初始化锁）。</summary>
+    public async Task<IReadOnlyList<OcrTextLine>> RecognizeLinesAsync(Bitmap bitmap, CancellationToken ct = default)
+    {
+        await _ocrLock.WaitAsync(ct);
+        try
+        {
+            if (!_ocrInitialized)
+            {
+                await Task.Run(() => _ocr.Initialize(), ct);
+                _ocrInitialized = true;
+            }
+            return await Task.Run(() => _ocr.RecognizeLines(bitmap), ct);
+        }
+        finally
+        {
+            _ocrLock.Release();
+        }
+    }
+
     /// <summary>按标点切句，保留换行。切句避免长句超出模型上下文。</summary>
     internal static List<string> SplitSentences(string text)
     {
