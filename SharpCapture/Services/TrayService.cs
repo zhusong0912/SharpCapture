@@ -95,6 +95,20 @@ public sealed class TrayService : IDisposable
         catch { /* 托盘气泡失败不影响主流程 */ }
     }
 
+    /// <summary>自动更新后台下载完成时弹出托盘气泡，点击查看已下载的安装包</summary>
+    public void ShowUpdateDownloaded(string versionText)
+    {
+        if (_disposed) return;
+        try
+        {
+            _notifyIcon.BalloonTipTitle = "更新已下载";
+            _notifyIcon.BalloonTipText = $"{AppInfo.DisplayName} {versionText} 安装包已就绪，点击查看并安装";
+            _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
+            _notifyIcon.ShowBalloonTip(8000);
+        }
+        catch { /* 托盘气泡失败不影响主流程 */ }
+    }
+
     /// <summary>从内嵌资源加载应用图标（小图标尺寸，保证托盘 16/20px 清晰）；失败则返回 null 由调用方回退系统图标</summary>
     private static System.Drawing.Icon? LoadAppIcon()
     {

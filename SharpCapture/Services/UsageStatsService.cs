@@ -26,6 +26,9 @@ public static class UsageStatsService
 
     private const string BaiduGifUrl = "https://hm.baidu.com/hm.gif";
     private const string VirtualSiteHost = "https://sharpcapture.com";
+    // 百度统计会过滤空 User-Agent 的请求（返回 200 GIF 但不计入报表），这里带上常见桌面浏览器 UA 与基础屏幕参数
+    private const string BrowserUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     private static readonly Regex BaiduSiRegex = new(@"(?:[?&](?:si=)?|^)([a-fA-F0-9]{32})(?:$|[&#])", RegexOptions.Compiled);
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
@@ -106,13 +109,18 @@ public static class UsageStatsService
     {
         var version = AppInfo.Version.ToString(3);
         var page = $"{VirtualSiteHost}/v/{version}";
-        var rnd = BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 0);
-        var url = $"{BaiduGifUrl}?cc=1&ck=1&cl=24-bit&si={si}" +
-                  $"&u={Uri.EscapeDataString(page)}" +
-                  $"&rnd={rnd}&lt={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+        var title = $"{AppInfo.DisplayName} v{version}";
+        var rnd = BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 0) % 2147483647;
+        var nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // 严格对齐 hm.js 1.3.2（m.ra 参数表）：访客标识走 hca 查询参数（不是 Cookie）；
+        // 非百度站内不传 cc；首次直接访问 su/lt 为空不传；lv=1 表示新访客；et=0 带页面标题 tt。
+        var url = $"{BaiduGifUrl}?hca={config.StatsInstallId}&ck=1&cl=24-bit&ds=1920x1080&vl=900" +
+                  $"&et=0&ja=0&ln=zh-cn&lo=0&rnd={rnd}&si={si}&v=1.3.2&lv=1" +
+                  $"&sn={nowSec % 65535}&r=0&ww=1280" +
+                  $"&u={Uri.EscapeDataString(page)}&tt={Uri.EscapeDataString(title)}";
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.TryAddWithoutValidation("Cookie", "HMACCOUNT=" + config.StatsInstallId);
+        request.Headers.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
         request.Headers.TryAddWithoutValidation("Referer", VirtualSiteHost + "/");
         using var response = await Http.SendAsync(request);
         return response.IsSuccessStatusCode;

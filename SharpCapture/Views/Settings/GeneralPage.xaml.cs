@@ -17,7 +17,6 @@ public partial class GeneralPage : SettingsPageBase
         RegisterAnchor("auto-start", RowAutoStart);
         RegisterAnchor("topmost", RowTopmost);
         RegisterAnchor("pin-opacity", RowOpacity);
-        RegisterAnchor("usage-stats", RowUsageStats);
         RegisterAnchor("version", CardVersion);
     }
 
@@ -88,7 +87,6 @@ public partial class GeneralPage : SettingsPageBase
         yield return Entry(Key, "启动与托盘", "开机自动启动", "登录 Windows 后自动在后台启动", "auto-start", "自启", "开机启动", "启动");
         yield return Entry(Key, "翻译窗口", "翻译窗口置顶显示", "翻译窗口是否始终在最前", "topmost", "置顶", "最前");
         yield return Entry(Key, "贴图", "贴图默认透明度", "新贴图的默认不透明度百分比", "pin-opacity", "透明度", "贴图", "opacity");
-        yield return Entry(Key, "匿名使用统计", "发送匿名启动计数", "仅上报随机编号与版本号，不收集任何内容", "usage-stats", "统计", "隐私", "匿名");
         yield return Entry(Key, "版本信息", "版本信息", "查看当前版本号与构建信息", "version", "版本", "关于");
     }
 }

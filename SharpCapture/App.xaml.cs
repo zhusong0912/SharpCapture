@@ -98,8 +98,8 @@ public partial class App : System.Windows.Application
         MainWindow = main;
         main.Hide();
 
-        // 9. 后台静默检查远程更新（失败不打扰；发现新版本用托盘气泡提示）
-        if (_config.ShowTrayIcon)
+        // 9. 后台静默检查远程更新（默认开启自动更新则后台下载安装包；关闭时仅弹托盘气泡）
+        if (_config.AutoUpdateEnabled || _config.ShowTrayIcon)
             _ = CheckUpdatesOnStartupAsync();
 
         // 10. 后台静默上报匿名启动计数（每天最多一次，可在设置页关闭）
@@ -117,17 +117,64 @@ public partial class App : System.Windows.Application
         catch { /* 后台统计失败静默忽略 */ }
     }
 
-    /// <summary>启动后延迟几秒检查 GitHub Releases，有新版本时通过托盘气泡提示</summary>
+    /// <summary>启动后延迟检查新版本：开启自动更新时后台下载安装包并询问安装；关闭时仅弹托盘气泡提醒</summary>
     private async Task CheckUpdatesOnStartupAsync()
     {
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(6));
-            var result = await UpdateService.CheckForUpdatesAsync();
-            if (result.Success && result.HasUpdate && result.Latest != null)
-                _tray?.ShowUpdateAvailable(result.Latest);
+            var config = _config;
+            if (config == null || (!config.AutoUpdateEnabled && !config.ShowTrayIcon)) return;
+
+            var source = string.IsNullOrWhiteSpace(config.UpdateDownloadSource) ? "auto" : config.UpdateDownloadSource;
+            var result = await UpdateService.CheckForUpdatesAsync(preferredSource: source);
+            if (!result.Success || !result.HasUpdate || result.Latest == null) return;
+            var info = result.Latest;
+
+            if (!config.AutoUpdateEnabled)
+            {
+                _tray?.ShowUpdateAvailable(info);
+                return;
+            }
+
+            await AutoDownloadAndPromptAsync(info, source);
         }
         catch { /* 后台检查失败静默忽略，不影响正常使用 */ }
+    }
+
+    private async Task AutoDownloadAndPromptAsync(UpdateInfo info, string downloadSource)
+    {
+        try
+        {
+            // 已下载过且大小一致会直接命中缓存；与手动下载串行互斥
+            var installerPath = await UpdateService.DownloadInstallerAsync(
+                info, progress: null, ct: default, preferredSource: downloadSource);
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                _tray?.ShowUpdateDownloaded(info.VersionText);
+
+                // 正在截图/标注时不弹模态框打断操作，仅发托盘气泡；用户可稍后点气泡去安装
+                if (_overlay != null || _scrollCapturing) return;
+
+                var confirm = System.Windows.MessageBox.Show(
+                    $"新版本 {info.VersionText} 安装包已自动下载完成。\n\n" +
+                    "点击「是」立即关闭程序并安装更新，安装完成后会自动重新打开。\n" +
+                    "点击「否」暂不安装（之后可重启程序，或点托盘气泡到「关于与更新」页安装）。",
+                    $"发现新版本 {info.VersionText} - {AppInfo.DisplayName}",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+                if (confirm == MessageBoxResult.Yes)
+                {
+                    UpdateService.RunInstaller(installerPath);
+                    Shutdown();
+                }
+            });
+        }
+        catch
+        {
+            // 自动下载失败静默忽略，下次启动或手动检查时再试，不打扰用户
+        }
     }
 
     /// <summary>全局按键：滚动长截图/倒计时进行中 Esc 取消（键盘钩子仅在此期间按需安装）</summary>

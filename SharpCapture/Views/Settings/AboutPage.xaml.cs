@@ -39,16 +39,27 @@ public partial class AboutPage : SettingsPageBase
         var source = string.IsNullOrWhiteSpace(config.UpdateDownloadSource) ? "auto" : config.UpdateDownloadSource;
         if (source is not ("auto" or "gitee" or "github" or "ghproxy" or "ghfast")) source = "auto";
         CmbUpdateSource.SelectedValue = source;
+        ChkAutoUpdate.IsChecked = config.AutoUpdateEnabled;
     }
 
     public override void Save(AppConfig config)
     {
         config.UpdateDownloadSource = CmbUpdateSource.SelectedValue as string ?? "auto";
+        config.AutoUpdateEnabled = ChkAutoUpdate.IsChecked == true;
     }
 
     public override void ResetToDefault()
     {
-        CmbUpdateSource.SelectedValue = AppConfig.CreateDefault().UpdateDownloadSource;
+        var d = AppConfig.CreateDefault();
+        CmbUpdateSource.SelectedValue = d.UpdateDownloadSource;
+        ChkAutoUpdate.IsChecked = d.AutoUpdateEnabled;
+    }
+
+    private void ChkAutoUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        // 与引擎开关一致：切换即写盘生效，无需等关闭设置窗
+        Save(Ctx.Config);
+        Ctx.PersistNow();
     }
 
     public override Task OnNavigatedAsync() => EnsureCheckedOnceAsync();
@@ -264,6 +275,6 @@ public partial class AboutPage : SettingsPageBase
     {
         yield return Entry(Key, "应用信息", "GitHub 仓库与发布页面", "打开开源仓库、查看当前版本与历史发布", null, "仓库", "GitHub", "版本");
         yield return Entry(Key, "交流群", "锐截 SharpCapture 交流群", "QQ 群 1131803037，或点击「加入群聊」按钮直接入群", null, "QQ", "群", "交流", "1131803037", "入群");
-        yield return Entry(Key, "软件更新", "检查更新与下载源", "手动检查新版本，选择自动 / Gitee 国内源 / GitHub / ghproxy / ghfast 下载源", "software-update", "更新", "检查更新", "下载源", "镜像", "Gitee", "GitHub", "ghproxy", "ghfast");
+        yield return Entry(Key, "软件更新", "自动更新、检查更新与下载源", "自动更新开关（默认开启，自动后台下载安装包），手动检查新版本，选择自动 / Gitee / GitHub / ghproxy / ghfast 下载源", "software-update", "更新", "自动更新", "自动下载", "检查更新", "下载源", "镜像", "Gitee", "GitHub", "ghproxy", "ghfast");
     }
 }

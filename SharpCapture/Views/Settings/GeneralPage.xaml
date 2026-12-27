@@ -41,7 +41,7 @@
                 </StackPanel>
             </Border>
 
-            <Border x:Name="CardPrivacy" Style="{StaticResource Card}">
+            <Border x:Name="CardPrivacy" Style="{StaticResource Card}" Visibility="Collapsed">
                 <StackPanel>
                     <TextBlock Text="匿名使用统计" Style="{StaticResource CardTitle}"/>
                     <local:SettingRow x:Name="RowUsageStats" Title="发送匿名启动计数"

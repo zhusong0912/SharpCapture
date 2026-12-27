@@ -218,15 +218,35 @@ public static class UpdateService
         public SlowDownloadException(string message) : base(message) { }
     }
 
+    private static readonly SemaphoreSlim DownloadGate = new(1, 1);
+
     /// <summary>
     /// 下载安装包到临时目录。按用户选择的下载源依次尝试；自动模式下若某个源速度过慢，
     /// 会在 8 秒后自动切换到下一个镜像，而不是一直卡在低速直连上。
+    /// 串行执行：避免启动自动下载与设置页手动下载同时写同一安装包文件。
     /// </summary>
     public static async Task<string> DownloadInstallerAsync(
         UpdateInfo info,
         IProgress<(int percent, string status)>? progress = null,
         CancellationToken ct = default,
         string preferredSource = "auto")
+    {
+        await DownloadGate.WaitAsync(ct);
+        try
+        {
+            return await DownloadInstallerCoreAsync(info, progress, ct, preferredSource);
+        }
+        finally
+        {
+            DownloadGate.Release();
+        }
+    }
+
+    private static async Task<string> DownloadInstallerCoreAsync(
+        UpdateInfo info,
+        IProgress<(int percent, string status)>? progress,
+        CancellationToken ct,
+        string preferredSource)
     {
         if (!info.HasInstaller) throw new InvalidOperationException("该版本没有可下载的安装包");
 

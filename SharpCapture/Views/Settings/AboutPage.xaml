@@ -41,7 +41,11 @@
             <Border x:Name="CardUpdate" Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Text="软件更新" Style="{StaticResource CardTitle}"/>
-                    <StackPanel Orientation="Horizontal">
+                    <local:SettingRow Title="自动更新"
+                                      Description="开启后启动时自动检查新版本并在后台下载安装包，下载完成后询问是否安装；关闭后仅在发现新版本时弹托盘提醒。">
+                        <CheckBox x:Name="ChkAutoUpdate" Style="{StaticResource ToggleSwitch}" Click="ChkAutoUpdate_Click"/>
+                    </local:SettingRow>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                         <Button x:Name="BtnCheckUpdate" Content="检查更新" Style="{StaticResource PrimaryBtn}" Click="BtnCheckUpdate_Click"/>
                         <TextBlock x:Name="TxtUpdateStatus" Text="点击「检查更新」获取最新版本" FontSize="12"
                                    Foreground="#FF6B727C" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
@@ -88,7 +92,7 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Text="更新说明" FontSize="13" FontWeight="SemiBold" Foreground="#FF1F2329" Margin="0,0,0,6"/>
-                    <TextBlock Text="后台会自动检查新版本并通过托盘气泡提醒；默认优先国内 Gitee 源，GitHub 保留为备用与历史发布存档。" FontSize="12" Foreground="#FF9A9EA5" TextWrapping="Wrap"/>
+                    <TextBlock Text="默认开启「自动更新」：启动后自动后台下载新版本安装包并在完成后询问安装，不会在未确认的情况下强制重启；关闭后仅弹托盘气泡提醒。默认优先国内 Gitee 源，GitHub 保留为备用与历史发布存档。" FontSize="12" Foreground="#FF9A9EA5" TextWrapping="Wrap"/>
                     <Button Content="查看版本与更新详细说明" Style="{StaticResource LinkBtn}" Margin="0,6,0,0" Click="OpenUpdateHelp_Click"/>
                     <TextBlock x:Name="TxtUpdateRepo" FontSize="11" Foreground="#FFB0B5BC" TextWrapping="Wrap" Margin="0,8,0,0"/>
                 </StackPanel>

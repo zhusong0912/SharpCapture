@@ -25,6 +25,9 @@ public sealed class AppConfig
     /// <summary>更新包下载源：auto（Gitee 优先）/ gitee / github / ghproxy / ghfast</summary>
     public string UpdateDownloadSource { get; set; } = "auto";
 
+    /// <summary>自动更新：启动后自动检查并在发现新版本时后台下载安装包（完成后提示安装）；关闭则仅托盘气泡提醒</summary>
+    public bool AutoUpdateEnabled { get; set; } = true;
+
     /// <summary>是否发送最小化匿名使用统计（仅随机 ID + 版本号，可在设置页关闭）</summary>
     public bool AnonymousStatsEnabled { get; set; } = true;
 
