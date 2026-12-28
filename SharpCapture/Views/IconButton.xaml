@@ -126,4 +126,27 @@
     <!-- 关于与更新：圆圈 + i -->
     <Geometry x:Key="IcoInfo">M8,2 C11.3,2 14,4.7 14,8 C14,11.3 11.3,14 8,14 C4.7,14 2,11.3 2,8 C2,4.7 4.7,2 8,2 Z M8,7 L8,11.5 M8,4.6 L8,4.9</Geometry>
 
+    <!-- ==================== 图形（形状）图标 ==================== -->
+
+    <!-- 图形总览：方块 + 圆（代表可选多种图形） -->
+    <Geometry x:Key="IcoShape">M2,3 L8.6,3 L8.6,9.6 L2,9.6 Z M14.2,11 A3.2,3.2 0 1 1 7.8,11 A3.2,3.2 0 1 1 14.2,11 Z</Geometry>
+    <!-- 圆角矩形 -->
+    <Geometry x:Key="IcoRoundRect">M4.5,3 L11.5,3 A2,2 0 0 1 13.5,5 L13.5,11 A2,2 0 0 1 11.5,13 L4.5,13 A2,2 0 0 1 2.5,11 L2.5,5 A2,2 0 0 1 4.5,3 Z</Geometry>
+    <!-- 三角形 -->
+    <Geometry x:Key="IcoTriangle">M8,2.5 L14,13 L2,13 Z</Geometry>
+    <!-- 菱形 -->
+    <Geometry x:Key="IcoDiamond">M8,2 L14,8 L8,14 L2,8 Z</Geometry>
+    <!-- 五边形 -->
+    <Geometry x:Key="IcoPentagon">M8,2.2 L14,6.4 L12.1,13 L3.9,13 L2,6.4 Z</Geometry>
+    <!-- 六边形 -->
+    <Geometry x:Key="IcoHexagon">M5,2.5 L11,2.5 L14,8 L11,13.5 L5,13.5 L2,8 Z</Geometry>
+    <!-- 五角星 -->
+    <Geometry x:Key="IcoStar">M8,1.8 L9.65,5.74 L14.18,5.99 L10.66,8.87 L11.82,13.26 L8,10.8 L4.18,13.26 L5.34,8.87 L1.82,5.99 L6.35,5.74 Z</Geometry>
+    <!-- 箭头块（流程箭头） -->
+    <Geometry x:Key="IcoBlockArrow">M2,5 L9,5 L9,2.5 L14,8 L9,13.5 L9,11 L2,11 Z</Geometry>
+    <!-- 矩形气泡（带尾巴） -->
+    <Geometry x:Key="IcoCalloutRect">M2.5,3 L13.5,3 L13.5,9.5 L8.5,9.5 L5.5,13.5 L6.6,9.5 L2.5,9.5 Z</Geometry>
+    <!-- 椭圆气泡（带尾巴） -->
+    <Geometry x:Key="IcoCalloutEllipse">M8,2.8 C11.4,2.8 14,4.9 14,7.4 C14,9.9 11.4,12 8,12 C7.1,12 6.2,11.85 5.4,11.6 L3.2,13.6 L4.1,10.5 C2.9,9.7 2,8.6 2,7.4 C2,4.9 4.6,2.8 8,2.8 Z</Geometry>
+
 </ResourceDictionary>

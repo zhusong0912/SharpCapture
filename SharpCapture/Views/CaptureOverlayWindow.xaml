@@ -35,6 +35,18 @@
                 <Setter Property="Height" Value="16"/>
                 <Setter Property="Stretch" Value="Uniform"/>
             </Style>
+            <!-- 可展开按钮角标：右下角琥珀色实心三角 + 深色描边，在深色工具栏与蓝色选中态上都足够醒目 -->
+            <Style x:Key="SubmenuBadge" TargetType="Path">
+                <Setter Property="Data" Value="M0,0 L10,0 L5,5.8 Z"/>
+                <Setter Property="Fill" Value="#FFFFC53D"/>
+                <Setter Property="Stroke" Value="#DD1E1E1E"/>
+                <Setter Property="StrokeThickness" Value="0.9"/>
+                <Setter Property="StrokeLineJoin" Value="Round"/>
+                <Setter Property="HorizontalAlignment" Value="Right"/>
+                <Setter Property="VerticalAlignment" Value="Bottom"/>
+                <Setter Property="Margin" Value="0,0,-1,-1"/>
+                <Setter Property="IsHitTestVisible" Value="False"/>
+            </Style>
         </ResourceDictionary>
     </Window.Resources>
 
@@ -117,11 +129,15 @@
                     <Button Tag="Select" Style="{StaticResource IconBtn}" ToolTip="选择/编辑箭头 (V)" Click="ToolButton_Click">
                         <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoSelect}"/>
                     </Button>
-                    <Button Tag="Rect" Style="{StaticResource IconBtn}" ToolTip="矩形 (1)" Click="ToolButton_Click">
-                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoRect}"/>
-                    </Button>
-                    <Button Tag="Ellipse" Style="{StaticResource IconBtn}" ToolTip="椭圆 (2)" Click="ToolButton_Click">
-                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoEllipse}"/>
+                    <Button Tag="Shape" Style="{StaticResource IconBtn}"
+                            ToolTip="图形：矩形 / 圆角矩形 / 椭圆 / 三角形 / 菱形 / 五边形 / 六边形 / 五角星 / 箭头块 / 气泡&#x0a;点击展开图形面板（1 矩形 2 椭圆）"
+                            Click="ToolButton_Click">
+                        <Grid Width="20" Height="18">
+                            <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoShape}"
+                                  HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                            <!-- 可展开角标：右下角三角，提示点击会弹出图形子菜单 -->
+                            <Path Style="{StaticResource SubmenuBadge}"/>
+                        </Grid>
                     </Button>
                     <Button Tag="Line" Style="{StaticResource IconBtn}" ToolTip="直线 (3)" Click="ToolButton_Click">
                         <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoLine}"/>
@@ -135,8 +151,13 @@
                     <Button Tag="Highlight" Style="{StaticResource IconBtn}" ToolTip="高亮 (9)" Click="ToolButton_Click">
                         <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoHighlight}"/>
                     </Button>
-                    <Button Tag="Text" Style="{StaticResource IconBtn}" ToolTip="文字 (6)" Click="ToolButton_Click">
-                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoText}"/>
+                    <Button Tag="Text" Style="{StaticResource IconBtn}"
+                            ToolTip="文字 (6)&#x0a;点击展开字号 / 颜色小工具栏" Click="ToolButton_Click">
+                        <Grid Width="20" Height="18">
+                            <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoText}"/>
+                            <!-- 可展开角标：与图形按钮一致，提示点击会弹出文字设置小工具栏 -->
+                            <Path Style="{StaticResource SubmenuBadge}"/>
+                        </Grid>
                     </Button>
                     <Button Tag="Number" Style="{StaticResource IconBtn}" ToolTip="序号 (7)" Click="ToolButton_Click">
                         <Grid Width="16" Height="16">
@@ -253,10 +274,105 @@
             </StackPanel>
         </Border>
 
-        <!-- 文字输入 -->
+        <!-- 图形选择面板：点击工具栏「图形」按钮显示在按钮上方，可选择各种形状 -->
+        <Border x:Name="ShapePanel" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top"
+                Background="#F51E1E1E" BorderBrush="#55FFFFFF" BorderThickness="1" CornerRadius="6"
+                Padding="6,5" Cursor="Arrow">
+            <StackPanel>
+                <TextBlock Text="图形" FontSize="11" Foreground="#FFBFBFBF" Margin="2,0,0,4"/>
+                <WrapPanel>
+                    <Button Tag="Rect" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="矩形" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoRect}"/>
+                    </Button>
+                    <Button Tag="RoundRect" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="圆角矩形" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoRoundRect}"/>
+                    </Button>
+                    <Button Tag="Ellipse" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="椭圆 / 圆形" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoEllipse}"/>
+                    </Button>
+                    <Button Tag="Triangle" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="三角形" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoTriangle}"/>
+                    </Button>
+                    <Button Tag="Diamond" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="菱形" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoDiamond}"/>
+                    </Button>
+                    <Button Tag="Pentagon" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="五边形" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoPentagon}"/>
+                    </Button>
+                    <Button Tag="Hexagon" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="六边形" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoHexagon}"/>
+                    </Button>
+                    <Button Tag="Star" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="五角星" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoStar}"/>
+                    </Button>
+                    <Button Tag="BlockArrow" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="箭头块（流程图）" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoBlockArrow}"/>
+                    </Button>
+                    <Button Tag="CalloutRect" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="矩形气泡（带尾巴，可拖动尖端指向目标）" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoCalloutRect}"/>
+                    </Button>
+                    <Button Tag="CalloutEllipse" Style="{StaticResource IconBtn}" Width="30" Height="28"
+                            ToolTip="椭圆气泡（带尾巴，可拖动尖端指向目标）" Click="ShapeButton_Click">
+                        <Path Style="{StaticResource IcoPath}" Data="{StaticResource IcoCalloutEllipse}"/>
+                    </Button>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- 文字工具浮动小工具栏：点击 T 按钮显示在按钮上方，调整字体大小与颜色 -->
+        <Border x:Name="TextOptionsBar" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top"
+                Background="#F51E1E1E" BorderBrush="#55FFFFFF" BorderThickness="1" CornerRadius="6"
+                Padding="8,6" Cursor="Arrow">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="字号" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11" Foreground="#FFBFBFBF"/>
+                <Button Tag="-2" Style="{StaticResource SmallBtn}" Width="22" Background="#FF2B2B2B"
+                        Content="−" ToolTip="减小字号" Click="TextSizeDelta_Click"/>
+                <Border Width="42" Height="22" CornerRadius="3" Background="#FF2B2B2B"
+                        BorderBrush="#55FFFFFF" BorderThickness="1">
+                    <TextBox x:Name="TextFontSizeBox" Background="Transparent" Foreground="White"
+                             CaretBrush="White" BorderThickness="0" FontSize="11" Cursor="IBeam"
+                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                             ToolTip="输入字体大小（8-96）"
+                             GotFocus="TextFontSizeBox_GotFocus" LostFocus="TextFontSizeBox_LostFocus"
+                             KeyDown="TextFontSizeBox_KeyDown"/>
+                </Border>
+                <Button Tag="2" Style="{StaticResource SmallBtn}" Width="22" Background="#FF2B2B2B"
+                        Content="+" ToolTip="增大字号" Click="TextSizeDelta_Click"/>
+                <Rectangle Width="1" Height="18" Fill="#44FFFFFF" Margin="8,0"/>
+                <TextBlock Text="颜色" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11" Foreground="#FFBFBFBF"/>
+                <Button Tag="#FFF22D2D" Style="{StaticResource SmallBtn}" Background="#FFF22D2D" ToolTip="红" Click="TextColorButton_Click"/>
+                <Button Tag="#FFFFD429" Style="{StaticResource SmallBtn}" Background="#FFFFD429" ToolTip="黄" Click="TextColorButton_Click"/>
+                <Button Tag="#FF34C759" Style="{StaticResource SmallBtn}" Background="#FF34C759" ToolTip="绿" Click="TextColorButton_Click"/>
+                <Button Tag="#FF3478F6" Style="{StaticResource SmallBtn}" Background="#FF3478F6" ToolTip="蓝" Click="TextColorButton_Click"/>
+                <Button Tag="#FFAF52DE" Style="{StaticResource SmallBtn}" Background="#FFAF52DE" ToolTip="紫" Click="TextColorButton_Click"/>
+                <Button Tag="#FFFFFFFF" Style="{StaticResource SmallBtn}" Background="#FFFFFFFF" ToolTip="白" Click="TextColorButton_Click"/>
+                <Button Tag="#FF1C1C1C" Style="{StaticResource SmallBtn}" Background="#FF1C1C1C" ToolTip="黑" Click="TextColorButton_Click"/>
+                <Rectangle Width="1" Height="18" Fill="#44FFFFFF" Margin="8,0"/>
+                <Button Style="{StaticResource SmallBtn}" Width="22" Background="#FF2B2B2B"
+                        Content="×" FontSize="14" ToolTip="关闭文字设置（再次点 T 也可收起）"
+                        Click="TextOptionsClose_Click"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 文字输入：透明无边框，宽高随内容自动调整，颜色与字号跟随文字工具设置 -->
         <TextBox x:Name="TextInputBox" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top"
-                 Width="180" FontSize="14" Padding="4,2" Background="White" BorderBrush="#FF00B4FF"
-                 BorderThickness="1" KeyDown="TextInputBox_KeyDown"/>
+                 FontFamily="Microsoft YaHei" FontWeight="Bold" FontSize="18"
+                 Padding="0" Background="Transparent" BorderThickness="0" Cursor="IBeam"
+                 Foreground="#FFF22D2D" CaretBrush="#FFF22D2D"
+                 HorizontalContentAlignment="Left" VerticalContentAlignment="Top"
+                 AcceptsReturn="True" TextWrapping="NoWrap"
+                 VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
+                 TextChanged="TextInputBox_TextChanged" KeyDown="TextInputBox_KeyDown"/>
 
         <!-- 顶层辅助层：十字准线 / 选区控制点 / 放大镜（不拦截鼠标，命中由坐标计算） -->
         <Canvas x:Name="TopCanvas" IsHitTestVisible="False">

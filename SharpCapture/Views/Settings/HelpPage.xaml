@@ -63,7 +63,7 @@
                             <Run FontWeight="SemiBold" Text="三个阶段："/>① 框选（拖动鼠标或单击窗口自动选中）→ ② 调整（拖动选区边缘、8 个控制点或选区内部移动）→ ③ 标注。
                         </TextBlock>
                         <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
-                            <Run FontWeight="SemiBold" Text="工具一览："/>选择（V）、矩形（1）、椭圆（2）、直线（3）、箭头（4）、画笔（5）、文字（6）、序号（7）、马赛克（8）、高亮（9）、模糊（0）。画完的箭头/直线/矩形/椭圆可拖锚点改大小、拖主体移动；选中后按 Delete 删除，调滑块或数字框可实时改选中项粗细。
+                            <Run FontWeight="SemiBold" Text="工具一览："/>选择（V）、图形（1 矩形、2 椭圆）、直线（3）、箭头（4）、画笔（5）、文字（6）、序号（7）、马赛克（8）、高亮（9）、模糊（0）。「图形」按钮点开可选矩形、圆角矩形、椭圆、三角形、菱形、五边形、六边形、五角星、箭头块以及带尾巴的气泡；画完的箭头/直线/图形可拖锚点改大小、拖主体移动，气泡还能拖动尾巴圆点指向目标；选中后按 Delete 删除，调滑块或数字框可实时改选中项粗细。
                         </TextBlock>
                         <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
                             <Run FontWeight="SemiBold" Text="常用快捷键："/>Enter 复制并结束，双击截图区域快速复制到剪贴板（标注完成后也可直接用），Ctrl+C 复制，Ctrl+S 保存文件，Ctrl+Z / Ctrl+Y 撤销/重做，L 进入滚动长截图，O 识别图中文字，Esc 取消截图。

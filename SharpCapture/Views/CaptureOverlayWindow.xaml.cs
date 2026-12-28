@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -110,6 +111,7 @@ public partial class CaptureOverlayWindow : Window
     private AnchorEditMode _anchorEditMode;
     private System.Drawing.Point _anchorDragStartPhys;
     private int _anchorOrigX1, _anchorOrigY1, _anchorOrigX2, _anchorOrigY2;
+    private int _anchorOrigTailX, _anchorOrigTailY;
     private AnnotationTool _currentTool = AnnotationTool.Rect;
     private System.Drawing.Color _currentColor = System.Drawing.Color.FromArgb(255, 242, 45, 45);
     private int _thickness = 3;
@@ -118,6 +120,10 @@ public partial class CaptureOverlayWindow : Window
     private bool _drawing;
     private bool _editSelectionResizing; // Editing 阶段正在拖选区 8 个控制点调整裁剪范围
     private System.Windows.Point _textTargetDip;
+    // 文字标注：独立字号（DIP）、工具栏与小工具栏颜色高亮同步
+    private double _textFontSizeDip = 24;
+    private bool _updatingTextUi;
+    private Button? _currentTextColorButton;
 
     // 工具栏拖动与智能停靠（均为相对窗口的 DIP 坐标）
     private bool _toolbarDragging;
@@ -126,7 +132,7 @@ public partial class CaptureOverlayWindow : Window
 
     private enum AnchorEditMode
     {
-        None, Start, End, Move,
+        None, Start, End, Move, Tail,
         HandleNW = 10, HandleN, HandleNE, HandleE, HandleSE, HandleS, HandleSW, HandleW
     }
 
@@ -149,6 +155,8 @@ public partial class CaptureOverlayWindow : Window
         InputMethod.SetIsInputMethodEnabled(TextInputBox, true);
         // 读取上次记住的标注粗细，不每次都恢复默认
         SetThickness(AppState.Config?.AnnotationThickness ?? 3, persist: false);
+        TextFontSizeBox.Text = ((int)Math.Round(_textFontSizeDip)).ToString();
+        ApplyTextInputStyle();
     }
 
     // ==================== 阶段一：加载与框选 ====================
@@ -221,6 +229,9 @@ public partial class CaptureOverlayWindow : Window
         _toolbarManuallyMoved = false;
         if (ToolBar.IsMouseCaptured) ToolBar.ReleaseMouseCapture();
         ToolBar.Visibility = Visibility.Collapsed;
+        TextOptionsBar.Visibility = Visibility.Collapsed;
+        ShapePanel.Visibility = Visibility.Collapsed;
+        TextInputBox.Visibility = Visibility.Collapsed;
         SetHandlesVisible(false);
         EditImage.Visibility = Visibility.Collapsed;
         EditBorder.Visibility = Visibility.Collapsed;
@@ -243,6 +254,8 @@ public partial class CaptureOverlayWindow : Window
     private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (IsAncestor(ToolBar, e.OriginalSource as DependencyObject)) return;
+        if (IsAncestor(TextOptionsBar, e.OriginalSource as DependencyObject)) return;
+        if (IsAncestor(ShapePanel, e.OriginalSource as DependencyObject)) return;
         if (IsAncestor(TextInputBox, e.OriginalSource as DependencyObject)) return;
 
         if (_stage == Stage.Editing)
@@ -295,7 +308,9 @@ public partial class CaptureOverlayWindow : Window
     {
         // 鼠标悬停工具栏时不要改写窗口级光标，让工具栏自身的箭头/手型/文本光标生效
         if (!_drawing && !_editSelectionResizing && _anchorEditMode == AnchorEditMode.None &&
-            IsAncestor(ToolBar, e.OriginalSource as DependencyObject))
+            (IsAncestor(ToolBar, e.OriginalSource as DependencyObject) ||
+             IsAncestor(TextOptionsBar, e.OriginalSource as DependencyObject) ||
+             IsAncestor(ShapePanel, e.OriginalSource as DependencyObject)))
             return;
 
         var p = e.GetPosition(this);
@@ -1043,7 +1058,11 @@ public partial class CaptureOverlayWindow : Window
         UpdateHandles();
         ToolBar.Visibility = Visibility.Visible;
         PositionToolbar();
-        Cursor = Cursors.Arrow;
+        Cursor = CursorForTool(tool);
+        if (tool == AnnotationTool.Text) ShowTextOptionsBar();
+        else HideTextOptionsBar();
+        if (AnnotationRenderer.IsShapeTool(tool)) ShowShapePanel();
+        else HideShapePanel();
     }
 
     /// <summary>同步编辑预览图与边框的显示区域</summary>
@@ -1142,10 +1161,20 @@ public partial class CaptureOverlayWindow : Window
 
     /// <summary>命中测试标注的锚点与主体（DIP 容差，与 DPI 无关）</summary>
     private static AnchorEditMode HitTestAnchor(AnnotationAction a, System.Windows.Point dip,
-        System.Windows.Point startDip, System.Windows.Point endDip)
+        System.Windows.Point startDip, System.Windows.Point endDip, System.Drawing.Point physDip)
     {
         const double handleRadius = 10;
         const double lineRadius = 7;
+        if (a.Tool == AnnotationTool.Text)
+        {
+            var l = Math.Min(startDip.X, endDip.X);
+            var t = Math.Min(startDip.Y, endDip.Y);
+            var r = Math.Max(startDip.X, endDip.X);
+            var b = Math.Max(startDip.Y, endDip.Y);
+            if (dip.X >= l - 6 && dip.X <= r + 6 && dip.Y >= t - 4 && dip.Y <= b + 4)
+                return AnchorEditMode.Move;
+            return AnchorEditMode.None;
+        }
         if (a.Tool is AnnotationTool.Arrow or AnnotationTool.Line)
         {
             if (Distance(dip, startDip) <= handleRadius) return AnchorEditMode.Start;
@@ -1153,7 +1182,9 @@ public partial class CaptureOverlayWindow : Window
             if (DistanceToSegment(dip, startDip, endDip) <= lineRadius) return AnchorEditMode.Move;
             return AnchorEditMode.None;
         }
-        if (a.Tool is AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur)
+        if (a.Tool is AnnotationTool.Rect or AnnotationTool.RoundRect or AnnotationTool.Ellipse
+            or AnnotationTool.Mosaic or AnnotationTool.Blur
+            or AnnotationTool.CalloutRect or AnnotationTool.CalloutEllipse)
         {
             var l = Math.Min(startDip.X, endDip.X);
             var t = Math.Min(startDip.Y, endDip.Y);
@@ -1171,9 +1202,40 @@ public partial class CaptureOverlayWindow : Window
                 if (Distance(dip, handles[i]) <= handleRadius) return AnchorEditMode.HandleNW + i;
             if (dip.X >= l - 2 && dip.X <= r + 2 && dip.Y >= t - 2 && dip.Y <= b + 2)
                 return AnchorEditMode.Move;
+            return AnchorEditMode.None;
+        }
+        if (IsPolygonShape(a.Tool))
+        {
+            // 多边形图形：包围盒控制点 + 图形内部命中（点在图形外不算命中，避免误拖动）
+            var l = Math.Min(startDip.X, endDip.X);
+            var t = Math.Min(startDip.Y, endDip.Y);
+            var r = Math.Max(startDip.X, endDip.X);
+            var b = Math.Max(startDip.Y, endDip.Y);
+            var mx = (l + r) / 2.0;
+            var my = (t + b) / 2.0;
+            var handles = new[]
+            {
+                new System.Windows.Point(l, t), new System.Windows.Point(mx, t), new System.Windows.Point(r, t),
+                new System.Windows.Point(r, my), new System.Windows.Point(r, b), new System.Windows.Point(mx, b),
+                new System.Windows.Point(l, b), new System.Windows.Point(l, my)
+            };
+            for (var i = 0; i < handles.Length; i++)
+                if (Distance(dip, handles[i]) <= handleRadius) return AnchorEditMode.HandleNW + i;
+            var physRect = new System.Drawing.Rectangle(
+                Math.Min(a.X1, a.X2), Math.Min(a.Y1, a.Y2),
+                Math.Abs(a.X2 - a.X1), Math.Abs(a.Y2 - a.Y1));
+            var pts = AnnotationRenderer.GetPolygonPoints(a.Tool, physRect);
+            if (AnnotationRenderer.PointInPolygon(pts, new PointF(physDip.X, physDip.Y)))
+                return AnchorEditMode.Move;
+            return AnchorEditMode.None;
         }
         return AnchorEditMode.None;
     }
+
+    /// <summary>多边形类图形（三角形/菱形/多边形/星形/箭头块）</summary>
+    private static bool IsPolygonShape(AnnotationTool tool) => tool is
+        AnnotationTool.Triangle or AnnotationTool.Diamond or AnnotationTool.Pentagon or
+        AnnotationTool.Hexagon or AnnotationTool.Star or AnnotationTool.BlockArrow;
 
     private static double Distance(System.Windows.Point a, System.Windows.Point b)
         => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
@@ -1191,11 +1253,22 @@ public partial class CaptureOverlayWindow : Window
     /// <summary>从后往前找命中的标注（后画的优先）</summary>
     private (AnnotationAction Action, AnchorEditMode Mode) FindAnchorHit(System.Windows.Point dip)
     {
+        var physDip = ToPhysicalPixel(dip);
         for (var i = _actions.Count - 1; i >= 0; i--)
         {
             var a = _actions[i];
+            if (a.Tool == AnnotationTool.Text && (a.X2 <= a.X1 || a.Y2 <= a.Y1))
+                AnnotationRenderer.UpdateTextBounds(a); // 兼容旧标注未记录包围盒的情况
+
+            // 气泡尾巴尖端的圆点优先命中，方便把尾巴拖到目标位置
+            if (AnnotationRenderer.IsCalloutTool(a.Tool) && a.TailX >= 0 && a.TailY >= 0)
+            {
+                var tailDip = ToDipFromPhysical(new System.Drawing.Point(a.TailX, a.TailY));
+                if (Distance(dip, tailDip) <= 12) return (a, AnchorEditMode.Tail);
+            }
+
             var mode = HitTestAnchor(a, dip, ToDipFromPhysical(new System.Drawing.Point(a.X1, a.Y1)),
-                ToDipFromPhysical(new System.Drawing.Point(a.X2, a.Y2)));
+                ToDipFromPhysical(new System.Drawing.Point(a.X2, a.Y2)), physDip);
             if (mode != AnchorEditMode.None) return (a, mode);
         }
         return (null!, AnchorEditMode.None);
@@ -1210,6 +1283,8 @@ public partial class CaptureOverlayWindow : Window
         _anchorOrigY1 = action.Y1;
         _anchorOrigX2 = action.X2;
         _anchorOrigY2 = action.Y2;
+        _anchorOrigTailX = action.TailX;
+        _anchorOrigTailY = action.TailY;
         _drawing = false;
         _preview = null;
         CaptureMouse();
@@ -1219,20 +1294,29 @@ public partial class CaptureOverlayWindow : Window
     private void HandleEditMouseDown(MouseButtonEventArgs e)
     {
         if (IsAncestor(ToolBar, e.OriginalSource as DependencyObject)) return;
+        if (IsAncestor(TextOptionsBar, e.OriginalSource as DependencyObject)) return;
+        if (IsAncestor(ShapePanel, e.OriginalSource as DependencyObject)) return;
         if (IsAncestor(TextInputBox, e.OriginalSource as DependencyObject)) return;
 
         var dip = e.GetPosition(this);
 
-        // 优先命中选区 8 个控制点：即使已画箭头/文字，也能继续调整裁剪边框（允许点到边框外侧半个控制点）
-        var resizeMode = HitTestHandle(dip);
-        if (resizeMode != DragMode.None)
+        // 图形面板打开时，在屏幕上落笔即收起面板（本次点击仍按当前工具绘制）
+        if (ShapePanel.Visibility == Visibility.Visible) HideShapePanel();
+
+        // 优先命中选区 8 个控制点：仅在选择工具下允许调整裁剪边框。
+        // 其它工具下靠近边缘点击应正常落笔（画笔等），不抢占绘制。
+        if (_currentTool == AnnotationTool.Select)
         {
-            _editSelectionResizing = true;
-            _selectedAction = null;
-            _anchorEditMode = AnchorEditMode.None;
-            BeginAdjustDrag(resizeMode, dip);
-            RenderCurrent();
-            return;
+            var resizeMode = HitTestHandle(dip);
+            if (resizeMode != DragMode.None)
+            {
+                _editSelectionResizing = true;
+                _selectedAction = null;
+                _anchorEditMode = AnchorEditMode.None;
+                BeginAdjustDrag(resizeMode, dip);
+                RenderCurrent();
+                return;
+            }
         }
 
         if (dip.X < _selTopLeftDip.X || dip.Y < _selTopLeftDip.Y ||
@@ -1253,9 +1337,18 @@ public partial class CaptureOverlayWindow : Window
 
         var phys = ToPhysicalPixel(dip);
 
+        // 文字工具下输入框已经显示：再点一下屏幕即提交并退出输入框（再点其它地方可重新输入）
+        if (_currentTool == AnnotationTool.Text && TextInputBox.Visibility == Visibility.Visible)
+        {
+            CommitTextInput();
+            return;
+        }
+
         // 选择工具，或当前工具为可编辑的标注时：优先命中已有标注的锚点/主体，进入编辑
         if (_currentTool is AnnotationTool.Select or AnnotationTool.Arrow or AnnotationTool.Line
-            or AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur)
+            or AnnotationTool.Mosaic or AnnotationTool.Blur
+            or AnnotationTool.Text
+            || AnnotationRenderer.IsShapeTool(_currentTool))
         {
             var (hit, mode) = FindAnchorHit(dip);
             if (hit != null && mode != AnchorEditMode.None)
@@ -1290,11 +1383,7 @@ public partial class CaptureOverlayWindow : Window
 
         if (_currentTool == AnnotationTool.Text)
         {
-            _textTargetDip = dip;
-            TextInputBox.Margin = new Thickness(dip.X, dip.Y, 0, 0);
-            TextInputBox.Text = string.Empty;
-            TextInputBox.Visibility = Visibility.Visible;
-            TextInputBox.Focus();
+            ShowTextInput(dip);
             return;
         }
 
@@ -1359,17 +1448,23 @@ public partial class CaptureOverlayWindow : Window
             return;
         }
 
-        // 悬停选区控制点时给出缩放光标，提示边框仍可调整
-        var selResize = HitTestHandle(dip);
-        if (selResize != DragMode.None)
+        // 悬停选区控制点时给出缩放光标：仅在选择工具下生效。
+        // 画笔/文字/图形等工具下必须保持工具自己的光标（铅笔等），
+        // 否则鼠标靠近截图边缘时会被误改成 ↕ / ↔ 调整箭头，点击还会误触裁剪缩放。
+        if (_currentTool == AnnotationTool.Select)
         {
-            Cursor = CursorForMode(selResize);
-            return;
+            var selResize = HitTestHandle(dip);
+            if (selResize != DragMode.None)
+            {
+                Cursor = CursorForMode(selResize);
+                return;
+            }
         }
 
         var phys = ToPhysicalPixel(dip);
 
-        // 拖动锚点或整体移动已选中的箭头
+        // 拖动锚点或整体移动已选中的标注（含文字）：必须优先于文字工具的光标分支，
+        // 否则文字工具下拖动已上屏文字会被提前 return，导致文字无法移动
         if (_anchorEditMode != AnchorEditMode.None && _selectedAction != null)
         {
             var w = _workBitmap!.Width;
@@ -1397,6 +1492,16 @@ public partial class CaptureOverlayWindow : Window
                     _selectedAction.Y1 = _anchorOrigY1 + dy;
                     _selectedAction.X2 = _anchorOrigX2 + dx;
                     _selectedAction.Y2 = _anchorOrigY2 + dy;
+                    // 气泡尾巴跟着图形一起移动
+                    if (_anchorOrigTailX >= 0 && _anchorOrigTailY >= 0)
+                    {
+                        _selectedAction.TailX = Math.Clamp(_anchorOrigTailX + dx, 0, w - 1);
+                        _selectedAction.TailY = Math.Clamp(_anchorOrigTailY + dy, 0, h - 1);
+                    }
+                    break;
+                case AnchorEditMode.Tail:
+                    _selectedAction.TailX = Math.Clamp(_anchorOrigTailX + dx, 0, w - 1);
+                    _selectedAction.TailY = Math.Clamp(_anchorOrigTailY + dy, 0, h - 1);
                     break;
                 case >= AnchorEditMode.HandleNW and <= AnchorEditMode.HandleW:
                 {
@@ -1455,14 +1560,34 @@ public partial class CaptureOverlayWindow : Window
             return;
         }
 
+        // 文字工具：输入文字时鼠标为 IBeam，悬停已完成文字时为 SizeAll（可拖动）
+        if (_currentTool == AnnotationTool.Text)
+        {
+            if (TextInputBox.Visibility == Visibility.Visible)
+            {
+                Cursor = Cursors.IBeam;
+                return;
+            }
+            var (_, textHit) = FindAnchorHit(dip);
+            Cursor = textHit == AnchorEditMode.Move ? Cursors.SizeAll : Cursors.IBeam;
+            return;
+        }
+
         // 可编辑工具下给出光标反馈（悬停锚点或主体时提示可拖动）
-        if (!_drawing && _currentTool is AnnotationTool.Select or AnnotationTool.Arrow or AnnotationTool.Line
-            or AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur)
+        if (!_drawing && (_currentTool is AnnotationTool.Select or AnnotationTool.Arrow or AnnotationTool.Line
+            or AnnotationTool.Mosaic or AnnotationTool.Blur
+            or AnnotationTool.Text
+            || AnnotationRenderer.IsShapeTool(_currentTool)))
         {
             var (_, hit) = FindAnchorHit(dip);
             Cursor = CursorForAnchor(hit, _currentTool);
             return;
         }
+
+        // 画笔 / 高亮 / 序号：悬停或绘制时始终显示工具自身光标（铅笔 / 十字），
+        // 不能被已选标注的控制点或选区手柄覆盖成缩放箭头
+        if (_currentTool is AnnotationTool.Freehand or AnnotationTool.Highlight or AnnotationTool.Number)
+            Cursor = CursorForTool(_currentTool);
 
         if (!_drawing || _preview == null) return;
         if (_preview.Tool is AnnotationTool.Freehand or AnnotationTool.Highlight)
@@ -1479,10 +1604,142 @@ public partial class CaptureOverlayWindow : Window
         RenderCurrent();
     }
 
+    private static System.Windows.Input.Cursor? _pencilCursor;
+
+    /// <summary>自由画笔的铅笔光标：32×32 透明底，热点在左下笔尖</summary>
+    private static System.Windows.Input.Cursor PencilCursor => _pencilCursor ??= BuildPencilCursor();
+
+    /// <summary>按工具返回默认光标（文字 IBeam、画笔铅笔、选择箭头，其它十字）</summary>
+    private static System.Windows.Input.Cursor CursorForTool(AnnotationTool tool) => tool switch
+    {
+        AnnotationTool.Text => Cursors.IBeam,
+        AnnotationTool.Freehand => PencilCursor,
+        AnnotationTool.Select => Cursors.Arrow,
+        _ => Cursors.Cross
+    };
+
+    /// <summary>用 GDI+ 画出斜向铅笔，再按 .cur 格式（32bpp DIB + AND 掩码）构造成 WPF 光标</summary>
+    private static System.Windows.Input.Cursor BuildPencilCursor()
+    {
+        const int size = 32;
+        const int hotX = 3, hotY = 29;
+        using var bmp = new System.Drawing.Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = System.Drawing.Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            g.Clear(System.Drawing.Color.Transparent);
+
+            // 笔尖 (3,29) → 笔尾 (24,8) 的 45° 斜向铅笔
+            var tip = new System.Drawing.PointF(3f, 29f);
+            const float ax = 0.7071f, ay = -0.7071f;
+            const float nx = 0.7071f, ny = 0.7071f;
+            const float halfW = 5.2f;
+            System.Drawing.PointF P(float along, float side) => new(
+                tip.X + ax * along + nx * side,
+                tip.Y + ay * along + ny * side);
+
+            using var outline = new System.Drawing.Pen(System.Drawing.Color.FromArgb(255, 46, 46, 52), 1.4f)
+            {
+                LineJoin = System.Drawing.Drawing2D.LineJoin.Round
+            };
+
+            // 木质笔尖
+            var wood = new[] { P(0, 0), P(6.5f, halfW), P(6.5f, -halfW) };
+            using (var b = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 245, 214, 167)))
+                g.FillPolygon(b, wood);
+            g.DrawPolygon(outline, wood);
+            // 铅笔芯
+            var lead = new[] { P(0, 0), P(2.6f, 1.7f), P(2.6f, -1.7f) };
+            using (var b = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 62, 62, 70)))
+                g.FillPolygon(b, lead);
+            // 黄色笔杆
+            var body = new[] { P(6.5f, halfW), P(21.5f, halfW), P(21.5f, -halfW), P(6.5f, -halfW) };
+            using (var b = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 255, 200, 61)))
+                g.FillPolygon(b, body);
+            g.DrawPolygon(outline, body);
+            // 笔杆高光
+            using (var hp = new System.Drawing.Pen(System.Drawing.Color.FromArgb(190, 255, 244, 190), 1.5f))
+                g.DrawLine(hp, P(8f, -halfW * 0.45f), P(20f, -halfW * 0.45f));
+            // 金属箍
+            var ferrule = new[] { P(21.5f, halfW), P(24.5f, halfW), P(24.5f, -halfW), P(21.5f, -halfW) };
+            using (var b = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 176, 186, 198)))
+                g.FillPolygon(b, ferrule);
+            g.DrawPolygon(outline, ferrule);
+            // 橡皮
+            var eraser = new[] { P(24.5f, halfW), P(27.5f, halfW), P(27.5f, -halfW), P(24.5f, -halfW) };
+            using (var b = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 240, 128, 128)))
+                g.FillPolygon(b, eraser);
+            g.DrawPolygon(outline, eraser);
+        }
+
+        // 预取像素，避免重复 GetPixel
+        var pixels = new System.Drawing.Color[size, size];
+        for (var y = 0; y < size; y++)
+            for (var x = 0; x < size; x++)
+                pixels[x, y] = bmp.GetPixel(x, y);
+
+        var stride = ((size + 31) / 32) * 4; // AND 掩码每行 4 字节对齐
+        var xorSize = size * size * 4;
+        var andSize = stride * size;
+        var dibSize = 40 + xorSize + andSize;
+        var buf = new byte[6 + 16 + dibSize];
+        using var ms = new System.IO.MemoryStream(buf);
+        using var bw = new System.IO.BinaryWriter(ms);
+        // ICONDIR
+        bw.Write((ushort)0);
+        bw.Write((ushort)2); // 2 = 光标
+        bw.Write((ushort)1);
+        // ICONDIRENTRY
+        bw.Write((byte)size);
+        bw.Write((byte)size);
+        bw.Write((byte)0);
+        bw.Write((byte)0);
+        bw.Write((ushort)hotX);
+        bw.Write((ushort)hotY);
+        bw.Write(dibSize);
+        bw.Write(22);
+        // BITMAPINFOHEADER（光标 DIB 高度为 2 倍）
+        bw.Write(40);
+        bw.Write(size);
+        bw.Write(size * 2);
+        bw.Write((ushort)1);
+        bw.Write((ushort)32);
+        bw.Write(0);
+        bw.Write(xorSize);
+        bw.Write(0);
+        bw.Write(0);
+        bw.Write(0);
+        bw.Write(0);
+        // XOR 位图：自下而上 BGRA
+        for (var y = size - 1; y >= 0; y--)
+            for (var x = 0; x < size; x++)
+            {
+                var c = pixels[x, y];
+                bw.Write(c.B);
+                bw.Write(c.G);
+                bw.Write(c.R);
+                bw.Write(c.A);
+            }
+        // AND 掩码：自下而上，全透明像素置 1（保留背景）
+        for (var y = size - 1; y >= 0; y--)
+        {
+            var row = new byte[stride];
+            for (var x = 0; x < size; x++)
+                if (pixels[x, y].A == 0)
+                    row[x / 8] |= (byte)(0x80 >> (x % 8));
+            bw.Write(row);
+        }
+        bw.Flush();
+        using var cursorStream = new System.IO.MemoryStream(buf);
+        return new System.Windows.Input.Cursor(cursorStream);
+    }
+
     private static System.Windows.Input.Cursor CursorForAnchor(AnchorEditMode mode, AnnotationTool tool)
     {
         if (mode == AnchorEditMode.Move) return Cursors.SizeAll;
-        if (mode == AnchorEditMode.None) return tool == AnnotationTool.Select ? Cursors.Arrow : Cursors.Cross;
+        if (mode == AnchorEditMode.Tail) return Cursors.SizeAll;
+        if (mode == AnchorEditMode.None) return tool == AnnotationTool.Select ? Cursors.Arrow : CursorForTool(tool);
         if (mode is AnchorEditMode.Start or AnchorEditMode.End) return Cursors.Cross;
         return mode switch
         {
@@ -1500,7 +1757,7 @@ public partial class CaptureOverlayWindow : Window
         {
             _editSelectionResizing = false;
             _dragMode = DragMode.None;
-            Cursor = Cursors.Arrow;
+            Cursor = CursorForTool(_currentTool);
             PositionToolbar();
             ReleaseMouseCapture();
             return;
@@ -1517,8 +1774,8 @@ public partial class CaptureOverlayWindow : Window
         ReleaseMouseCapture();
         if (_preview == null) return;
 
-        var isTinyBox = _preview.Tool is AnnotationTool.Rect or AnnotationTool.Ellipse
-                        or AnnotationTool.Mosaic or AnnotationTool.Blur
+        var isTinyBox = (_preview.Tool is AnnotationTool.Mosaic or AnnotationTool.Blur
+                         || AnnotationRenderer.IsShapeTool(_preview.Tool))
                         && Math.Abs(_preview.X2 - _preview.X1) < 2
                         && Math.Abs(_preview.Y2 - _preview.Y1) < 2;
         var dx = _preview.X2 - _preview.X1;
@@ -1528,10 +1785,23 @@ public partial class CaptureOverlayWindow : Window
         var tooSmall = isTinyBox || isTinyArrow;
         if (!tooSmall)
         {
+            // 气泡图形：给出默认尾巴（指向图形左下方），之后可拖动尖端圆点调整指向
+            if (AnnotationRenderer.IsCalloutTool(_preview.Tool))
+            {
+                var left = Math.Min(_preview.X1, _preview.X2);
+                var top = Math.Min(_preview.Y1, _preview.Y2);
+                var w = Math.Abs(_preview.X2 - _preview.X1);
+                var h = Math.Abs(_preview.Y2 - _preview.Y1);
+                var canvasW = _workBitmap?.Width ?? 1920;
+                var canvasH = _workBitmap?.Height ?? 1080;
+                _preview.TailX = (int)Math.Clamp(left - w * 0.15, 0, canvasW - 1);
+                _preview.TailY = (int)Math.Clamp(top + h * 1.35, 0, canvasH - 1);
+            }
             AddAction(_preview);
             // 新画的可编辑标注自动选中，立刻显示锚点可直接调整
             _selectedAction = _preview.Tool is AnnotationTool.Arrow or AnnotationTool.Line
-                or AnnotationTool.Rect or AnnotationTool.Ellipse or AnnotationTool.Mosaic or AnnotationTool.Blur
+                or AnnotationTool.Mosaic or AnnotationTool.Blur
+                || AnnotationRenderer.IsShapeTool(_preview.Tool)
                 ? _preview : null;
         }
         _preview = null;
@@ -1579,6 +1849,27 @@ public partial class CaptureOverlayWindow : Window
     /// <summary>激活工具：选区调整阶段点击工具会先进入标注阶段；标注阶段则直接切换工具</summary>
     private void ActivateTool(string tag)
     {
+        // 「图形」按钮：打开/收起图形选择面板（面板里挑具体图形）
+        if (tag == "Shape")
+        {
+            if (_stage == Stage.Adjust)
+            {
+                EnterEditing(AnnotationTool.Rect);
+                ShowShapePanel();
+                return;
+            }
+            if (_stage == Stage.Editing)
+            {
+                if (ShapePanel.Visibility == Visibility.Visible) HideShapePanel();
+                else
+                {
+                    CommitTextInput();
+                    ShowShapePanel();
+                }
+            }
+            return;
+        }
+
         if (!Enum.TryParse<AnnotationTool>(tag, out var tool)) return;
         if (_stage == Stage.Adjust)
         {
@@ -1589,8 +1880,94 @@ public partial class CaptureOverlayWindow : Window
         {
             _currentTool = tool;
             HighlightToolButton(tag);
-            Cursor = tool == AnnotationTool.Select ? Cursors.Arrow : Cursors.Cross;
+            Cursor = tool == AnnotationTool.Text ? Cursors.IBeam
+                : tool == AnnotationTool.Select ? Cursors.Arrow
+                : tool == AnnotationTool.Freehand ? PencilCursor : Cursors.Cross;
+            if (tool == AnnotationTool.Text)
+            {
+                // 再次点 T 收起小工具栏，点开则显示，避免关不掉
+                if (TextOptionsBar.Visibility == Visibility.Visible) HideTextOptionsBar();
+                else ShowTextOptionsBar();
+                HideShapePanel();
+            }
+            else { CommitTextInput(); HideTextOptionsBar(); HideShapePanel(); }
         }
+    }
+
+    /// <summary>从图形面板选中某个图形</summary>
+    private void ActivateShapeTool(AnnotationTool shape)
+    {
+        if (_stage == Stage.Adjust)
+        {
+            EnterEditing(shape);
+            return;
+        }
+        if (_stage != Stage.Editing) return;
+        _currentTool = shape;
+        HideShapePanel();
+        HighlightToolButton("Shape");
+        UpdateShapeButtonTooltip(shape);
+        Cursor = Cursors.Cross;
+    }
+
+    /// <summary>图形名称（用于提示气泡）</summary>
+    private static string GetShapeName(AnnotationTool tool) => tool switch
+    {
+        AnnotationTool.Rect => "矩形",
+        AnnotationTool.RoundRect => "圆角矩形",
+        AnnotationTool.Ellipse => "椭圆",
+        AnnotationTool.Triangle => "三角形",
+        AnnotationTool.Diamond => "菱形",
+        AnnotationTool.Pentagon => "五边形",
+        AnnotationTool.Hexagon => "六边形",
+        AnnotationTool.Star => "五角星",
+        AnnotationTool.BlockArrow => "箭头块",
+        AnnotationTool.CalloutRect => "矩形气泡",
+        AnnotationTool.CalloutEllipse => "椭圆气泡",
+        _ => "图形"
+    };
+
+    /// <summary>在「图形」按钮的提示里显示当前使用的图形</summary>
+    private void UpdateShapeButtonTooltip(AnnotationTool shape)
+    {
+        var btn = FindButtonByTag(ToolBar, "Shape");
+        if (btn == null) return;
+        btn.ToolTip = $"图形（当前：{GetShapeName(shape)}）\n点击展开图形面板\n" +
+                      "矩形 / 圆角矩形 / 椭圆 / 三角形 / 菱形 / 五边形 / 六边形 / 五角星 / 箭头块 / 气泡\n" +
+                      "快捷键 1 矩形、2 椭圆";
+    }
+
+    private void ShapeButton_Click(object sender, RoutedEventArgs e)
+    {
+        var tag = (sender as Button)?.Tag?.ToString() ?? string.Empty;
+        if (!Enum.TryParse<AnnotationTool>(tag, out var tool)) return;
+        ActivateShapeTool(tool);
+    }
+
+    private void ShowShapePanel()
+    {
+        // 同一时间只显示一个浮动面板：打开图形面板时收起文字小工具栏
+        HideTextOptionsBar();
+        ShapePanel.Visibility = Visibility.Visible;
+        PositionShapePanel();
+    }
+
+    private void HideShapePanel() => ShapePanel.Visibility = Visibility.Collapsed;
+
+    /// <summary>图形面板定位在「图形」按钮上方（空间不够时放到下方）</summary>
+    private void PositionShapePanel()
+    {
+        if (ShapePanel.Visibility != Visibility.Visible) return;
+        ShapePanel.UpdateLayout();
+        var btn = FindButtonByTag(ToolBar, "Shape");
+        if (btn == null) return;
+        var p = btn.TransformToVisual(RootGrid).Transform(new System.Windows.Point(0, 0));
+        var barW = ShapePanel.ActualWidth > 0 ? ShapePanel.ActualWidth : 280;
+        var barH = ShapePanel.ActualHeight > 0 ? ShapePanel.ActualHeight : 96;
+        var left = Math.Clamp(p.X + btn.ActualWidth / 2 - barW / 2, 6, Math.Max(6, Width - barW - 6));
+        var top = p.Y - barH - 6;
+        if (top < 6) top = p.Y + btn.ActualHeight + 6;
+        ShapePanel.Margin = new Thickness(left, top, 0, 0);
     }
 
     private void HighlightToolButton(string tag)
@@ -1598,6 +1975,10 @@ public partial class CaptureOverlayWindow : Window
         if (_currentToolButton != null)
             _currentToolButton.Background = System.Windows.Media.Brushes.Transparent;
         var btn = FindButtonByTag(ToolBar, tag);
+        // 各类图形共用「图形」按钮，高亮它即可
+        if (btn == null && Enum.TryParse<AnnotationTool>(tag, out var tool) &&
+            AnnotationRenderer.IsShapeTool(tool))
+            btn = FindButtonByTag(ToolBar, "Shape");
         if (btn != null)
         {
             btn.Background = SelectHighlight;
@@ -1618,17 +1999,159 @@ public partial class CaptureOverlayWindow : Window
         return null;
     }
 
-    private void ColorButton_Click(object sender, RoutedEventArgs e)
+    private void ColorButton_Click(object sender, RoutedEventArgs e) => SetCurrentColor((Button)sender);
+
+    private void TextColorButton_Click(object sender, RoutedEventArgs e) => SetCurrentColor((Button)sender);
+
+    /// <summary>统一切换标注颜色：主工具栏与文字小工具栏高亮同步、正在输入的文字与选中标注即时变色</summary>
+    private void SetCurrentColor(Button btn)
     {
-        var btn = (Button)sender;
         var hex = btn.Tag?.ToString() ?? "#FFF22D2D";
         var argb = unchecked((int)Convert.ToUInt32(hex.Substring(1), 16));
         _currentColor = System.Drawing.Color.FromArgb(argb);
-        if (_currentColorButton != null)
-            _currentColorButton.BorderThickness = new Thickness(0);
+        HighlightColorButton(ref _currentColorButton, btn);
+        HighlightColorButton(ref _currentTextColorButton, btn);
+        if (TextInputBox.Visibility == Visibility.Visible) ApplyTextInputStyle();
+        if (_selectedAction != null)
+        {
+            _selectedAction.Color = _currentColor;
+            RenderCurrent();
+        }
+    }
+
+    private static void HighlightColorButton(ref Button? slot, Button btn)
+    {
+        if (slot != null && !ReferenceEquals(slot, btn)) slot.BorderThickness = new Thickness(0);
         btn.BorderThickness = new Thickness(2);
         btn.BorderBrush = System.Windows.Media.Brushes.White;
-        _currentColorButton = btn;
+        slot = btn;
+    }
+
+    private static System.Windows.Media.Color ToMediaColor(System.Drawing.Color c)
+        => System.Windows.Media.Color.FromArgb(c.A, c.R, c.G, c.B);
+
+    private double GetDpiScale()
+    {
+        var src = PresentationSource.FromVisual(this);
+        return src?.CompositionTarget?.TransformToDevice.M11 is double d && d > 0 ? d : 1.0;
+    }
+
+    /// <summary>文字标注实际渲染所用物理像素字号</summary>
+    private int TextFontSizePx() => Math.Clamp((int)Math.Round(_textFontSizeDip * GetDpiScale()), 6, 200);
+
+    /// <summary>把当前颜色、字号应用到透明输入框，并按内容自适应宽高</summary>
+    private void ApplyTextInputStyle()
+    {
+        var brush = new SolidColorBrush(ToMediaColor(_currentColor));
+        TextInputBox.Foreground = brush;
+        TextInputBox.CaretBrush = brush;
+        TextInputBox.FontSize = _textFontSizeDip;
+        ResizeTextInputBox();
+    }
+
+    /// <summary>输入框宽高完全跟随输入内容，不显示任何底色或边框</summary>
+    private void ResizeTextInputBox()
+    {
+        if (TextInputBox.Visibility != Visibility.Visible) return;
+        var text = string.IsNullOrEmpty(TextInputBox.Text) ? " " : TextInputBox.Text;
+        var lines = text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n');
+        var typeface = new Typeface(new System.Windows.Media.FontFamily(AnnotationRenderer.TextFontFamily),
+            FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+        var dpi = GetDpiScale();
+        var maxW = 0.0;
+        foreach (var line in lines)
+        {
+            var ft = new FormattedText(line, CultureInfo.CurrentCulture, System.Windows.FlowDirection.LeftToRight,
+                typeface, _textFontSizeDip, System.Windows.Media.Brushes.Black, dpi);
+            if (ft.Width > maxW) maxW = ft.Width;
+        }
+        var maxAvail = Math.Max(_textFontSizeDip * 2, Width - _textTargetDip.X - 8);
+        TextInputBox.Width = Math.Clamp(maxW + 6, _textFontSizeDip * 2, maxAvail);
+        TextInputBox.Height = lines.Length * _textFontSizeDip * 1.35 + 4;
+    }
+
+    /// <summary>点击文字工具后在 T 按钮上方显示字号与颜色小工具栏</summary>
+    private void ShowTextOptionsBar()
+    {
+        // 与图形面板互斥：打开文字小工具栏时收起图形面板，避免两个面板叠在一起
+        HideShapePanel();
+        TextOptionsBar.Visibility = Visibility.Visible;
+        _updatingTextUi = true;
+        TextFontSizeBox.Text = ((int)Math.Round(_textFontSizeDip)).ToString();
+        _updatingTextUi = false;
+        PositionTextOptionsBar();
+    }
+
+    private void HideTextOptionsBar() => TextOptionsBar.Visibility = Visibility.Collapsed;
+
+    private void TextOptionsClose_Click(object sender, RoutedEventArgs e)
+    {
+        HideTextOptionsBar();
+        if (_currentTool == AnnotationTool.Text) Cursor = Cursors.IBeam;
+    }
+
+    private void PositionTextOptionsBar()
+    {
+        if (TextOptionsBar.Visibility != Visibility.Visible) return;
+        TextOptionsBar.UpdateLayout();
+        var btn = FindButtonByTag(ToolBar, "Text");
+        if (btn == null) return;
+        var p = btn.TransformToVisual(RootGrid).Transform(new System.Windows.Point(0, 0));
+        var barW = TextOptionsBar.ActualWidth > 0 ? TextOptionsBar.ActualWidth : 320;
+        var barH = TextOptionsBar.ActualHeight > 0 ? TextOptionsBar.ActualHeight : 34;
+        var left = Math.Clamp(p.X + btn.ActualWidth / 2 - barW / 2, 6, Math.Max(6, Width - barW - 6));
+        var top = p.Y - barH - 6;
+        if (top < 6) top = p.Y + btn.ActualHeight + 6;
+        TextOptionsBar.Margin = new Thickness(left, top, 0, 0);
+    }
+
+    private void SetTextFontSize(double dip)
+    {
+        _textFontSizeDip = Math.Clamp(dip, 8, 96);
+        _updatingTextUi = true;
+        TextFontSizeBox.Text = ((int)Math.Round(_textFontSizeDip)).ToString();
+        _updatingTextUi = false;
+        if (TextInputBox.Visibility == Visibility.Visible) ApplyTextInputStyle();
+        // 已完成的文字标注被选中时，改字号即时生效（不联动箭头粗细）
+        if (_selectedAction is { Tool: AnnotationTool.Text } textAction)
+        {
+            textAction.TextFontSize = TextFontSizePx();
+            AnnotationRenderer.UpdateTextBounds(textAction);
+            RenderCurrent();
+        }
+    }
+
+    private void TextSizeDelta_Click(object sender, RoutedEventArgs e)
+    {
+        if (int.TryParse(((Button)sender).Tag?.ToString(), out var delta))
+            SetTextFontSize(_textFontSizeDip + delta);
+    }
+
+    private void TextFontSizeBox_GotFocus(object sender, RoutedEventArgs e)
+        => TextFontSizeBox.SelectAll();
+
+    private void TextFontSizeBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_updatingTextUi) return;
+        if (int.TryParse(TextFontSizeBox.Text.Trim(), out var value)) SetTextFontSize(value);
+        else TextFontSizeBox.Text = ((int)Math.Round(_textFontSizeDip)).ToString();
+    }
+
+    private void TextFontSizeBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            CommitTextFontSizeText();
+            return;
+        }
+        // Esc 不拦截：交给窗口级处理，保证截图时按 Esc 能正常退出
+    }
+
+    private void CommitTextFontSizeText()
+    {
+        if (int.TryParse(TextFontSizeBox.Text.Trim(), out var value)) SetTextFontSize(value);
+        else TextFontSizeBox.Text = ((int)Math.Round(_textFontSizeDip)).ToString();
     }
 
     private const int MinThickness = 1;
@@ -1720,28 +2243,58 @@ public partial class CaptureOverlayWindow : Window
         ThicknessPopup.IsOpen = false;
     }
 
+    private void ShowTextInput(System.Windows.Point dip)
+    {
+        _textTargetDip = dip;
+        TextInputBox.Margin = new Thickness(dip.X, dip.Y, 0, 0);
+        TextInputBox.Text = string.Empty;
+        ApplyTextInputStyle();
+        TextInputBox.Visibility = Visibility.Visible;
+        TextInputBox.Focus();
+        Cursor = Cursors.IBeam;
+    }
+
+    private void TextInputBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        => ResizeTextInputBox();
+
+    /// <summary>提交当前文字输入为可拖动的文字标注；空白输入直接收起</summary>
+    private void CommitTextInput()
+    {
+        if (TextInputBox.Visibility != Visibility.Visible) return;
+        var text = TextInputBox.Text.Trim();
+        TextInputBox.Visibility = Visibility.Collapsed;
+        TextInputBox.Text = string.Empty;
+        if (text.Length > 0)
+        {
+            var phys = ToPhysicalPixel(_textTargetDip);
+            var action = new AnnotationAction
+            {
+                Tool = AnnotationTool.Text, X1 = phys.X, Y1 = phys.Y,
+                Text = text, Color = _currentColor, Thickness = _thickness,
+                TextFontSize = TextFontSizePx()
+            };
+            AnnotationRenderer.UpdateTextBounds(action);
+            AddAction(action);
+            _selectedAction = action; // 提交后自动选中，可直接调字号/颜色或拖动
+            RenderCurrent();
+        }
+        if (_currentTool == AnnotationTool.Text) Cursor = Cursors.IBeam;
+    }
+
     private void TextInputBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        // Enter 提交（Shift+Enter 换行输入多行文字）
+        if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
         {
             e.Handled = true;
-            var text = TextInputBox.Text.Trim();
-            if (text.Length > 0)
-            {
-                var phys = ToPhysicalPixel(_textTargetDip);
-                AddAction(new AnnotationAction
-                {
-                    Tool = AnnotationTool.Text, X1 = phys.X, Y1 = phys.Y,
-                    Text = text, Color = _currentColor, Thickness = _thickness
-                });
-                RenderCurrent();
-            }
-            TextInputBox.Visibility = Visibility.Collapsed;
+            CommitTextInput();
         }
         else if (e.Key == Key.Escape)
         {
             e.Handled = true;
             TextInputBox.Visibility = Visibility.Collapsed;
+            TextInputBox.Text = string.Empty;
+            if (_currentTool == AnnotationTool.Text) Cursor = Cursors.IBeam;
         }
     }
 
@@ -1887,6 +2440,8 @@ public partial class CaptureOverlayWindow : Window
             if (TextInputBox.Visibility == Visibility.Visible)
             {
                 TextInputBox.Visibility = Visibility.Collapsed;
+                TextInputBox.Text = string.Empty;
+                if (_currentTool == AnnotationTool.Text) Cursor = Cursors.IBeam;
                 return;
             }
             OnCancelled();
@@ -1898,8 +2453,9 @@ public partial class CaptureOverlayWindow : Window
         // 正在文字输入：除 Esc 外不响应窗口级快捷键（避免把输入的字符当作工具键/触发滚动长截图）
         if (TextInputBox.Visibility == Visibility.Visible && TextInputBox.IsKeyboardFocusWithin)
             return;
-        // 正在输入/选择粗细数字：数字键不能被当成工具快捷键（Esc 已在上面优先处理）
-        if (ThicknessBox.IsKeyboardFocusWithin || ThicknessPopup.IsOpen)
+        // 正在输入/选择粗细或文字字号：数字键不能被当成工具快捷键（Esc 已在上面优先处理）
+        if (ThicknessBox.IsKeyboardFocusWithin || ThicknessPopup.IsOpen ||
+            TextFontSizeBox.IsKeyboardFocusWithin)
             return;
 
         if (_stage == Stage.Selecting)
@@ -2126,6 +2682,8 @@ public partial class CaptureOverlayWindow : Window
         var clampedLeft = Math.Clamp(left, 0, Math.Max(0, ActualWidth - toolWidth));
         var clampedTop = Math.Clamp(top, 0, Math.Max(0, ActualHeight - toolHeight));
         ToolBar.Margin = new Thickness(clampedLeft, clampedTop, 0, 0);
+        if (TextOptionsBar.Visibility == Visibility.Visible) PositionTextOptionsBar();
+        if (ShapePanel.Visibility == Visibility.Visible) PositionShapePanel();
     }
 
     private void ResetToolbarToSmartDock()
