@@ -79,7 +79,8 @@ Source: "{#MySourceDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MySourceDir}\*.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MySourceDir}\*.pdb"; DestDir: "{app}"; Flags: ignoreversion
 ; OCR 最小模型（约 30MB，必需）；高精度 server 模型与翻译 GGUF 模型不打包，安装后由程序自动下载。
-Source: "{#MySourceDir}\models\v5\*"; DestDir: "{app}\models\v5"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Excludes 兜底：即使 bin\Publish\models\v5 里残留了自动下载的 server 模型或临时文件，也绝不打进安装包。
+Source: "{#MySourceDir}\models\v5\*"; DestDir: "{app}\models\v5"; Excludes: "ch_PP-OCRv5_rec_server.onnx,*.download.*"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 原生库仅 win-x64（约 20MB），供翻译引擎按 CPU 指令集加载。
 Source: "{#MySourceDir}\runtimes\*"; DestDir: "{app}\runtimes"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 注意: 请勿对任何共享系统文件使用 "Flags: ignoreversion"。

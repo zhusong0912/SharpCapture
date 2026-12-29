@@ -53,4 +53,15 @@
     <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.30.0" />
   </ItemGroup>
 
+  <!-- 发布目录（bin\Publish）同时也是运行时目录：如果在本机运行过程序，会自动下载高精度 OCR 模型
+       到 models\v5\，而 dotnet clean/publish 不会删除这种“非编译产物”的额外文件，导致下次打包
+       把 84MB 的 server 模型又带进安装包。这里在发布完成后主动删除，确保安装包只含最小模型。 -->
+  <Target Name="RemoveDownloadedServerModel" AfterTargets="Publish">
+    <ItemGroup>
+      <_ExtraModelFiles Include="$(PublishDir)models\v5\ch_PP-OCRv5_rec_server.onnx" />
+      <_ExtraModelFiles Include="$(PublishDir)models\v5\*.download.*" />
+    </ItemGroup>
+    <Delete Files="@(_ExtraModelFiles)" ContinueOnError="true" />
+  </Target>
+
 </Project>
