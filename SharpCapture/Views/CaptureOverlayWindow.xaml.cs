@@ -118,6 +118,16 @@ public partial class CaptureOverlayWindow : Window
     private bool _updatingThicknessUi;
     private int _numberSeed;
     private bool _drawing;
+
+    // 智能 UI 元素识别（选择阶段：窗口 / 主区域 / 内容区 / 卡片 / 图表 / 元素）
+    private List<UiElementCandidate> _elementChain = new();
+    private int _elementIndex = -1;
+    private UiElementCandidate? _pressedElement;
+    private int _elementQueryX = int.MinValue;
+    private int _elementQueryY = int.MinValue;
+    private System.Windows.Point _pendingElementQueryDip;
+    private bool _hasPendingElementQuery;
+    private System.Windows.Threading.DispatcherTimer? _elementHoverTimer;
     private bool _editSelectionResizing; // Editing 阶段正在拖选区 8 个控制点调整裁剪范围
     private System.Windows.Point _textTargetDip;
     // 文字标注：独立字号（DIP）、工具栏与小工具栏颜色高亮同步
@@ -157,6 +167,19 @@ public partial class CaptureOverlayWindow : Window
         SetThickness(AppState.Config?.AnnotationThickness ?? 3, persist: false);
         TextFontSizeBox.Text = ((int)Math.Round(_textFontSizeDip)).ToString();
         ApplyTextInputStyle();
+
+        // 智能元素识别防抖定时器：鼠标停稳约 55ms 后再查询 UIA，避免高速移动时频繁 COM 调用卡顿
+        _elementHoverTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(55)
+        };
+        _elementHoverTimer.Tick += (_, _) =>
+        {
+            _elementHoverTimer!.Stop();
+            if (!_hasPendingElementQuery) return;
+            _hasPendingElementQuery = false;
+            UpdateSmartElementHoverCore(_pendingElementQueryDip);
+        };
     }
 
     // ==================== 阶段一：加载与框选 ====================
@@ -237,6 +260,10 @@ public partial class CaptureOverlayWindow : Window
         EditBorder.Visibility = Visibility.Collapsed;
         WindowHighlight.Visibility = Visibility.Collapsed;
         WindowHighlightTip.Visibility = Visibility.Collapsed;
+        StopSmartElementHoverTimer();
+        ElementHighlight.Visibility = Visibility.Collapsed;
+        ElementSizeTip.Visibility = Visibility.Collapsed;
+        LevelBreadcrumb.Visibility = Visibility.Collapsed;
         // 注意：这里不能清掉 _hoverWindowPhys / 缓存坐标——单击选窗依赖按下时命中的窗口，
         // 清掉会导致鼠标没移动的单击取不到悬停窗口而被当成取消。
 
@@ -257,6 +284,10 @@ public partial class CaptureOverlayWindow : Window
         if (IsAncestor(TextOptionsBar, e.OriginalSource as DependencyObject)) return;
         if (IsAncestor(ShapePanel, e.OriginalSource as DependencyObject)) return;
         if (IsAncestor(TextInputBox, e.OriginalSource as DependencyObject)) return;
+
+        // 点击画布时把键盘焦点从工具栏按钮/粗细/字号输入框收回窗口，
+        // 避免之后按 Enter、Ctrl+S、数字键等被残留焦点的控件吞掉
+        Focus();
 
         if (_stage == Stage.Editing)
         {
@@ -292,12 +323,24 @@ public partial class CaptureOverlayWindow : Window
 
         // Selecting：记录按下的位置，同时刷新悬停窗口（鼠标没动直接点击也能命中窗口）
         UpdateWindowHover(p);
+        // 立即识别一次 UI 元素（即使防抖定时器尚未触发），记录按下的元素供单击选中
+        StopSmartElementHoverTimer();
+        UpdateSmartElementHoverCore(p, force: true);
+        _pressedElement = _elementChain.Count >= 2 && _elementIndex >= 0 && _elementIndex < _elementChain.Count
+            ? _elementChain[_elementIndex] : null;
         StartSelectionDrag(p);
     }
 
     private void Window_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_stage == Stage.Selecting || _stage == Stage.Adjust)
+        if (_stage == Stage.Adjust)
+        {
+            // 选定后右键：取消当前选区，回到初选态重新选择元素/区域
+            e.Handled = true;
+            ResetSelectionToSelecting();
+            return;
+        }
+        if (_stage == Stage.Selecting)
         {
             e.Handled = true;
             OnCancelled();
@@ -331,10 +374,22 @@ public partial class CaptureOverlayWindow : Window
         if (_isSelecting)
         {
             _endDip = p;
-            var disableSnap = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-            var (left, top, width, height, snapped) = ComputeSnappedSelection(_startDip, p, disableSnap);
-            SetSelectionVisual(left, top, width, height);
-            ApplySnapHighlight(snapped, disableSnap);
+            var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            var alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+            if (shift || alt)
+            {
+                // Shift=锁定正方形；Alt=以起点为中心对称扩散；二者同时=居中正方形
+                var (fl, ft, fw, fh) = ComputeFreeSelection(_startDip, p, shift, alt);
+                SetSelectionVisual(fl, ft, fw, fh);
+                WindowHighlight.Visibility = Visibility.Collapsed;
+                WindowHighlightTip.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                var (left, top, width, height, snapped) = ComputeSnappedSelection(_startDip, p, false);
+                SetSelectionVisual(left, top, width, height);
+                ApplySnapHighlight(snapped, false);
+            }
             UpdateMagnifier(p);
             UpdateCrosshair(p);
             return;
@@ -343,6 +398,13 @@ public partial class CaptureOverlayWindow : Window
         UpdateCrosshair(p);
         UpdateMagnifier(p);
         UpdateWindowHover(p);
+        // 智能元素高亮仍在显示时，避免旧的整窗高亮与元素高亮短暂叠加
+        if (ElementHighlight.Visibility == Visibility.Visible)
+        {
+            WindowHighlight.Visibility = Visibility.Collapsed;
+            WindowHighlightTip.Visibility = Visibility.Collapsed;
+        }
+        QueueSmartElementHover(p);
     }
 
     private void Window_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -373,11 +435,19 @@ public partial class CaptureOverlayWindow : Window
         ReleaseMouseCapture();
         _endDip = p;
 
-        // 几乎没拖动 → 视为单击：若点中窗口则选中整窗，否则取消
+        // 几乎没拖动 → 视为单击：优先选中当前智能识别的 UI 元素，其次整窗，否则取消
         // 注意用原始拖动距离判定，避免边缘吸附把「没拖动」凑成有效宽高
         if (Math.Abs(_endDip.X - _startDip.X) < 3 || Math.Abs(_endDip.Y - _startDip.Y) < 3)
         {
             UpdateWindowHover(p);
+            if (_pressedElement != null)
+            {
+                var bounds = _pressedElement.Bounds;
+                _pressedElement = null;
+                EnterAdjustFromPhysical(bounds);
+                return;
+            }
+            _pressedElement = null;
             if (_hoverWindowPhys is System.Drawing.Rectangle hw)
             {
                 EnterAdjustFromPhysical(hw);
@@ -386,9 +456,19 @@ public partial class CaptureOverlayWindow : Window
             OnCancelled();
             return;
         }
+        _pressedElement = null;
 
-        var disableSnap = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-        var (left, top, w, h, _) = ComputeSnappedSelection(_startDip, p, disableSnap);
+        var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+        double left, top, w, h;
+        if (shift || alt)
+        {
+            (left, top, w, h) = ComputeFreeSelection(_startDip, p, shift, alt);
+        }
+        else
+        {
+            (left, top, w, h, _) = ComputeSnappedSelection(_startDip, p, false);
+        }
         var phys = DipRectToPhysical(left, top, w, h);
         if (phys.Width < 2 || phys.Height < 2)
         {
@@ -474,6 +554,16 @@ public partial class CaptureOverlayWindow : Window
 
         _hoverWindowPhys = null;
         WindowHighlight.Visibility = Visibility.Collapsed;
+        WindowHighlightTip.Visibility = Visibility.Collapsed;
+        StopSmartElementHoverTimer();
+        _pressedElement = null;
+        _elementChain = new List<UiElementCandidate>();
+        _elementIndex = -1;
+        _elementQueryX = int.MinValue;
+        _elementQueryY = int.MinValue;
+        ElementHighlight.Visibility = Visibility.Collapsed;
+        ElementSizeTip.Visibility = Visibility.Collapsed;
+        LevelBreadcrumb.Visibility = Visibility.Collapsed;
         HideCrosshair();
         HideMagnifier();
 
@@ -575,6 +665,9 @@ public partial class CaptureOverlayWindow : Window
                 break;
         }
 
+        if (_dragMode != DragMode.Move)
+            ApplyResizeModifiers(_dragMode, ref l, ref t, ref r, ref b);
+
         // 对齐整数 DIP（100% 缩放时 1 DIP = 1 物理像素）：避免选区/底图落在半像素上被重采样发糊
         l = Math.Round(l);
         t = Math.Round(t);
@@ -584,6 +677,116 @@ public partial class CaptureOverlayWindow : Window
         top = t;
         width = Math.Max(min, r - l);
         height = Math.Max(min, b - t);
+    }
+
+    /// <summary>
+    /// 调整选区（拖控制点）时应用修饰键：
+    /// Shift = 锁定正方形（角点以对角为锚点，边中点以对边为锚点并保持另一轴居中）；
+    /// Alt = 以选区中心对称扩散 / 收缩（四周对称调整）。两者可同时使用。
+    /// </summary>
+    private void ApplyResizeModifiers(DragMode mode, ref double l, ref double t, ref double r, ref double b)
+    {
+        if (mode == DragMode.Move) return;
+        var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+        if (!shift && !alt) return;
+
+        var aw = Math.Max(1, ActualWidth);
+        var ah = Math.Max(1, ActualHeight);
+        const double min = MinSelectionDip;
+        var origL = _origLeft;
+        var origT = _origTop;
+        var origR = _origLeft + _origW;
+        var origB = _origTop + _origH;
+        var cx = (origL + origR) / 2;
+        var cy = (origT + origB) / 2;
+
+        if (alt)
+        {
+            // Alt：保持中心不变，按拖动的位移向四周对称缩放
+            var halfW = _origW / 2;
+            var halfH = _origH / 2;
+            switch (mode)
+            {
+                case DragMode.ResizeE: halfW += r - origR; break;
+                case DragMode.ResizeW: halfW += origL - l; break;
+                case DragMode.ResizeS: halfH += b - origB; break;
+                case DragMode.ResizeN: halfH += origT - t; break;
+                case DragMode.ResizeNE: halfW += r - origR; halfH += origT - t; break;
+                case DragMode.ResizeNW: halfW += origL - l; halfH += origT - t; break;
+                case DragMode.ResizeSE: halfW += r - origR; halfH += b - origB; break;
+                case DragMode.ResizeSW: halfW += origL - l; halfH += b - origB; break;
+            }
+            halfW = Math.Clamp(halfW, min / 2, Math.Min(cx, aw - cx));
+            halfH = Math.Clamp(halfH, min / 2, Math.Min(cy, ah - cy));
+            if (shift)
+            {
+                var half = Math.Max(halfW, halfH);
+                half = Math.Min(half, Math.Min(Math.Min(cx, aw - cx), Math.Min(cy, ah - cy)));
+                halfW = halfH = Math.Max(min / 2, half);
+            }
+            l = cx - halfW;
+            r = cx + halfW;
+            t = cy - halfH;
+            b = cy + halfH;
+            return;
+        }
+
+        // 仅 Shift：锁定正方形
+        if (mode is DragMode.ResizeNW or DragMode.ResizeNE or DragMode.ResizeSW or DragMode.ResizeSE)
+        {
+            double ax, ay, px, py;
+            switch (mode)
+            {
+                case DragMode.ResizeNW: ax = origR; ay = origB; px = l; py = t; break;
+                case DragMode.ResizeNE: ax = origL; ay = origB; px = r; py = t; break;
+                case DragMode.ResizeSW: ax = origR; ay = origT; px = l; py = b; break;
+                default: ax = origL; ay = origT; px = r; py = b; break;
+            }
+            var dx = px - ax;
+            var dy = py - ay;
+            var dirX = dx >= 0 ? 1 : -1;
+            var dirY = dy >= 0 ? 1 : -1;
+            var maxX = dirX > 0 ? aw - ax : ax;
+            var maxY = dirY > 0 ? ah - ay : ay;
+            var side = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            side = Math.Min(side, Math.Min(maxX, maxY));
+            side = Math.Max(side, min);
+            var nx = ax + dirX * side;
+            var ny = ay + dirY * side;
+            l = Math.Min(ax, nx);
+            r = Math.Max(ax, nx);
+            t = Math.Min(ay, ny);
+            b = Math.Max(ay, ny);
+            return;
+        }
+
+        if (mode is DragMode.ResizeE or DragMode.ResizeW)
+        {
+            var w = mode == DragMode.ResizeE ? r - origL : origR - l;
+            w = Math.Clamp(w, min, aw);
+            var maxHalf = Math.Min(cy, ah - cy);
+            var h = Math.Min(w, maxHalf * 2);
+            w = h;
+            if (mode == DragMode.ResizeE) { l = origL; r = l + w; }
+            else { r = origR; l = r - w; }
+            t = cy - h / 2;
+            b = cy + h / 2;
+            return;
+        }
+
+        if (mode is DragMode.ResizeN or DragMode.ResizeS)
+        {
+            var h = mode == DragMode.ResizeS ? b - origT : origB - t;
+            h = Math.Clamp(h, min, ah);
+            var maxHalf = Math.Min(cx, aw - cx);
+            var w = Math.Min(h, maxHalf * 2);
+            h = w;
+            if (mode == DragMode.ResizeS) { t = origT; b = t + h; }
+            else { b = origB; t = b - h; }
+            l = cx - w / 2;
+            r = cx + w / 2;
+        }
     }
 
     private void UpdateAdjustCursor(System.Windows.Point p)
@@ -831,7 +1034,7 @@ public partial class CaptureOverlayWindow : Window
     {
         if (_stage != Stage.Selecting || _physicalBounds.Width <= 0 || ActualWidth <= 0) return;
         var phys = DipToPhysicalPoint(dip);
-        // 按住 Alt 时自动穿透一层，松开恢复；滚轮则持久切换
+        // 按住 Alt 时自动穿透一层，松开恢复；滚轮在无元素层级时持久切换重叠窗口
         var effectiveOffset = (Keyboard.Modifiers & ModifierKeys.Alt) != 0
             ? Math.Max(1, _cycleOffset) : _cycleOffset;
 
@@ -883,7 +1086,7 @@ public partial class CaptureOverlayWindow : Window
         ApplyHoverVisual();
     }
 
-    /// <summary>滚轮 / Alt 穿透切换鼠标下重叠的窗口</summary>
+    /// <summary>Alt 穿透切换鼠标下重叠的窗口（滚轮在无元素层级时回退到此逻辑）</summary>
     private void CycleWindowHover(int delta)
     {
         if (_stage != Stage.Selecting || _physicalBounds.Width <= 0 || ActualWidth <= 0) return;
@@ -904,10 +1107,238 @@ public partial class CaptureOverlayWindow : Window
 
     private void Window_MouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (_stage != Stage.Selecting) return;
+        if (_stage != Stage.Selecting || _isSelecting) return;
         if (IsAncestor(ToolBar, e.OriginalSource as DependencyObject)) return;
         e.Handled = true;
+
+        // 若当前点尚未完成智能元素识别（防抖未触发 / 鼠标刚移动），先即时识别一次
+        var dip = Mouse.GetPosition(this);
+        var phys = DipToPhysicalPoint(dip);
+        if (_elementChain.Count == 0 || phys.X != _elementQueryX || phys.Y != _elementQueryY)
+        {
+            StopSmartElementHoverTimer();
+            UpdateSmartElementHoverCore(dip, force: true);
+        }
+
+        // 滚轮 ↑ 上一级（父层级），↓ 下一级（子层级）；没有元素层级链时退回切换重叠窗口
+        if (CycleSmartElementLevel(e.Delta > 0 ? -1 : 1)) return;
         CycleWindowHover(e.Delta < 0 ? 1 : -1);
+    }
+
+    // ==================== 智能 UI 元素识别（选择阶段） ====================
+
+    /// <summary>鼠标移动时排入一次延迟识别，避免高速移动时频繁查询 UIA 造成卡顿</summary>
+    private void QueueSmartElementHover(System.Windows.Point dip)
+    {
+        if (_stage != Stage.Selecting || _isSelecting) return;
+        _pendingElementQueryDip = dip;
+        _hasPendingElementQuery = true;
+        if (_elementHoverTimer == null)
+        {
+            UpdateSmartElementHoverCore(dip);
+            return;
+        }
+        _elementHoverTimer.Stop();
+        _elementHoverTimer.Start();
+    }
+
+    private void StopSmartElementHoverTimer()
+    {
+        _hasPendingElementQuery = false;
+        _elementHoverTimer?.Stop();
+    }
+
+    /// <summary>在指定点识别 UI 元素层级（窗口 → 主区域 → 内容区 → 卡片 → 图表/元素）并更新高亮与面包屑</summary>
+    private void UpdateSmartElementHoverCore(System.Windows.Point dip, bool force = false)
+    {
+        if (_stage != Stage.Selecting)
+        {
+            HideSmartElementVisual(restoreWindowHover: false);
+            return;
+        }
+        var phys = DipToPhysicalPoint(dip);
+        if (!force && phys.X == _elementQueryX && phys.Y == _elementQueryY)
+        {
+            ApplySmartElementVisual();
+            return;
+        }
+        _elementQueryX = phys.X;
+        _elementQueryY = phys.Y;
+
+        List<UiElementCandidate> chain;
+        try
+        {
+            var candidates = _hoverCandidates.Count > 0 ? _hoverCandidates : null;
+            chain = UiElementDetector.DetectAt(phys.X, phys.Y, _physicalBounds, candidates);
+        }
+        catch
+        {
+            chain = new List<UiElementCandidate>();
+        }
+
+        if (!ChainsEqual(chain, _elementChain))
+        {
+            _elementChain = chain;
+            // 默认选中链路最深一层（最具体的元素），滚轮可向父层级回退
+            _elementIndex = chain.Count >= 2 ? chain.Count - 1 : -1;
+        }
+        ApplySmartElementVisual();
+    }
+
+    private static bool ChainsEqual(List<UiElementCandidate> a, List<UiElementCandidate> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (a[i].Level != b[i].Level || a[i].Bounds != b[i].Bounds) return false;
+        }
+        return true;
+    }
+
+    /// <summary>根据当前链路与选中层级刷新智能元素高亮、尺寸标签和底部层级面包屑</summary>
+    private void ApplySmartElementVisual()
+    {
+        if (_stage != Stage.Selecting || _isSelecting || _elementChain.Count < 2 ||
+            _elementIndex < 0 || _elementIndex >= _elementChain.Count)
+        {
+            HideSmartElementVisual(restoreWindowHover: true);
+            return;
+        }
+
+        var el = _elementChain[_elementIndex];
+        var tl = PhysicalToDip(el.Bounds.Left, el.Bounds.Top);
+        var br = PhysicalToDip(el.Bounds.Right, el.Bounds.Bottom);
+        var left = Math.Round(tl.X);
+        var top = Math.Round(tl.Y);
+        var width = Math.Max(1, Math.Round(br.X - tl.X));
+        var height = Math.Max(1, Math.Round(br.Y - tl.Y));
+
+        ElementHighlight.Margin = new Thickness(left, top, 0, 0);
+        ElementHighlight.Width = width;
+        ElementHighlight.Height = height;
+        ElementHighlight.Visibility = Visibility.Visible;
+
+        ElementSizeText.Text = $"{el.Bounds.Width} × {el.Bounds.Height}";
+        ElementSizeTip.Margin = new Thickness(left, Math.Max(0, top - 26), 0, 0);
+        ElementSizeTip.Visibility = Visibility.Visible;
+        ElementSizeTip.ToolTip = string.IsNullOrWhiteSpace(el.Name) ? el.LevelName : el.DisplayName;
+
+        // 智能元素高亮激活时隐藏旧的整窗高亮，避免两套框叠加
+        WindowHighlight.Visibility = Visibility.Collapsed;
+        WindowHighlightTip.Visibility = Visibility.Collapsed;
+
+        UpdateBreadcrumb();
+    }
+
+    private void HideSmartElementVisual(bool restoreWindowHover)
+    {
+        ElementHighlight.Visibility = Visibility.Collapsed;
+        ElementSizeTip.Visibility = Visibility.Collapsed;
+        LevelBreadcrumb.Visibility = Visibility.Collapsed;
+        if (restoreWindowHover && _stage == Stage.Selecting && !_isSelecting)
+            ApplyHoverVisual();
+    }
+
+    private void UpdateBreadcrumb()
+    {
+        BreadcrumbItems.Children.Clear();
+        for (var i = 0; i < _elementChain.Count; i++)
+        {
+            if (i > 0)
+            {
+                BreadcrumbItems.Children.Add(new System.Windows.Controls.TextBlock
+                {
+                    Text = "›",
+                    FontSize = 12,
+                    Foreground = new System.Windows.Media.SolidColorBrush(
+                        System.Windows.Media.Color.FromRgb(0x9A, 0xA0, 0xA8)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(7, 0, 7, 0)
+                });
+            }
+            var isCurrent = i == _elementIndex;
+            BreadcrumbItems.Children.Add(new System.Windows.Controls.Border
+            {
+                Background = isCurrent
+                    ? new System.Windows.Media.SolidColorBrush(
+                        System.Windows.Media.Color.FromRgb(0x0A, 0x84, 0xFF))
+                    : System.Windows.Media.Brushes.Transparent,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 3, 8, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new System.Windows.Controls.TextBlock
+                {
+                    Text = _elementChain[i].LevelName,
+                    FontSize = 12,
+                    Foreground = isCurrent
+                        ? System.Windows.Media.Brushes.White
+                        : new System.Windows.Media.SolidColorBrush(
+                            System.Windows.Media.Color.FromRgb(0x6B, 0x72, 0x7C)),
+                    FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal
+                }
+            });
+        }
+        LevelBreadcrumb.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>滚轮在当前元素层级链里切换父 / 子层级；返回是否已处理（已到顶/底也算已处理）</summary>
+    private bool CycleSmartElementLevel(int delta)
+    {
+        if (_elementChain.Count < 2 || _elementIndex < 0) return false;
+        var next = Math.Clamp(_elementIndex + delta, 0, _elementChain.Count - 1);
+        if (next == _elementIndex) return true;
+        _elementIndex = next;
+        ApplySmartElementVisual();
+        return true;
+    }
+
+    /// <summary>选定（Adjust 阶段）后右键：取消当前选区，回到初选态重新识别元素或自由框选</summary>
+    private void ResetSelectionToSelecting()
+    {
+        StopSmartElementHoverTimer();
+        _stage = Stage.Selecting;
+        _dragMode = DragMode.None;
+        _isSelecting = false;
+        _actions.Clear();
+        _redoActions.Clear();
+        _preview = null;
+        _selectedAction = null;
+        _anchorEditMode = AnchorEditMode.None;
+        _drawing = false;
+        _pressedElement = null;
+        _workBitmap?.Dispose();
+        _workBitmap = null;
+
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        if (ToolBar.IsMouseCaptured) ToolBar.ReleaseMouseCapture();
+        ToolBar.Visibility = Visibility.Collapsed;
+        TextOptionsBar.Visibility = Visibility.Collapsed;
+        ShapePanel.Visibility = Visibility.Collapsed;
+        TextInputBox.Visibility = Visibility.Collapsed;
+        SetHandlesVisible(false);
+        SelectionRectangle.Visibility = Visibility.Collapsed;
+        SizeTip.Visibility = Visibility.Collapsed;
+        EditImage.Visibility = Visibility.Collapsed;
+        EditBorder.Visibility = Visibility.Collapsed;
+        WindowHighlight.Visibility = Visibility.Collapsed;
+        WindowHighlightTip.Visibility = Visibility.Collapsed;
+        ElementHighlight.Visibility = Visibility.Collapsed;
+        ElementSizeTip.Visibility = Visibility.Collapsed;
+        LevelBreadcrumb.Visibility = Visibility.Collapsed;
+        UpdateDimHole(0, 0, 0, 0);
+        HideCrosshair();
+        HideMagnifier();
+
+        _elementChain = new List<UiElementCandidate>();
+        _elementIndex = -1;
+        _elementQueryX = int.MinValue;
+        _elementQueryY = int.MinValue;
+        _hoverWindowPhys = null;
+        _hoverCandidate = null;
+        _hoverCandidates.Clear();
+        _hoverQueryX = int.MinValue;
+        _hoverQueryY = int.MinValue;
+        Cursor = Cursors.Cross;
     }
 
     private void ApplyHighlightBox(System.Drawing.Rectangle r, string title, string hint)
@@ -944,12 +1375,12 @@ public partial class CaptureOverlayWindow : Window
             return;
         }
         var hint = _hoverCandidates.Count > 1
-            ? $"单击选整窗 · 滚轮/Alt 切换({_hoverCandidates.Count} 层) · Space 截活动窗"
-            : "单击选整窗 · Space 截活动窗";
+            ? $"单击选元素/整窗 · 滚轮切层级 · Alt 切重叠窗口({_hoverCandidates.Count} 层) · Space 截活动窗"
+            : "单击选元素/整窗 · 滚轮切层级 · Space 截活动窗";
         ApplyHighlightBox(r, _hoverCandidate?.DisplayName ?? "(无标题窗口)", hint);
     }
 
-    /// <summary>框选时靠近窗口边缘自动贴合（至少命中两条边才生效；按住 Shift 临时关闭）</summary>
+    /// <summary>框选时靠近窗口边缘自动贴合（至少命中两条边才生效；disableSnap 为 true 时关闭吸附）</summary>
     private (double Left, double Top, double Width, double Height, WindowCandidate? Snapped)
         ComputeSnappedSelection(System.Windows.Point start, System.Windows.Point end, bool disableSnap)
     {
@@ -990,6 +1421,64 @@ public partial class CaptureOverlayWindow : Window
         return (bl, bt, Math.Max(1, br - bl), Math.Max(1, bb - bt), best);
     }
 
+    /// <summary>
+    /// 自由框选时应用修饰键约束：
+    /// Shift = 锁定正方形（以起点为锚点）；Alt = 以起点为中心向四周对称扩散；二者同时 = 居中正方形。
+    /// 结果钳制在屏幕范围内并取整，返回 DIP 矩形。
+    /// </summary>
+    private (double Left, double Top, double Width, double Height) ComputeFreeSelection(
+        System.Windows.Point start, System.Windows.Point cur, bool square, bool center)
+    {
+        var aw = Math.Max(1, ActualWidth);
+        var ah = Math.Max(1, ActualHeight);
+        var dx = cur.X - start.X;
+        var dy = cur.Y - start.Y;
+        if (square)
+        {
+            var side = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            dx = (dx >= 0 ? 1 : -1) * side;
+            dy = (dy >= 0 ? 1 : -1) * side;
+        }
+
+        double l, t, r, b;
+        if (center)
+        {
+            var halfW = Math.Abs(dx);
+            var halfH = Math.Abs(dy);
+            if (square)
+            {
+                var half = Math.Max(halfW, halfH);
+                halfW = halfH = half;
+            }
+            halfW = Math.Min(halfW, Math.Min(start.X, aw - start.X));
+            halfH = Math.Min(halfH, Math.Min(start.Y, ah - start.Y));
+            if (square)
+            {
+                var half = Math.Min(halfW, halfH);
+                halfW = halfH = half;
+            }
+            l = start.X - halfW;
+            r = start.X + halfW;
+            t = start.Y - halfH;
+            b = start.Y + halfH;
+        }
+        else
+        {
+            l = Math.Min(start.X, start.X + dx);
+            r = Math.Max(start.X, start.X + dx);
+            t = Math.Min(start.Y, start.Y + dy);
+            b = Math.Max(start.Y, start.Y + dy);
+            l = Math.Clamp(l, 0, aw);
+            r = Math.Clamp(r, 0, aw);
+            t = Math.Clamp(t, 0, ah);
+            b = Math.Clamp(b, 0, ah);
+        }
+
+        var left = Math.Round(l);
+        var top = Math.Round(t);
+        return (left, top, Math.Max(1, Math.Round(r) - left), Math.Max(1, Math.Round(b) - top));
+    }
+
     private void ApplySnapHighlight(WindowCandidate? snapped, bool disableSnap)
     {
         if (snapped == null || disableSnap)
@@ -999,7 +1488,7 @@ public partial class CaptureOverlayWindow : Window
             return;
         }
         ApplyHighlightBox(snapped.Bounds, "已贴合：" + snapped.DisplayName,
-            "松开左键完成选取 · 按住 Shift 可关闭吸附微调");
+            "松开左键完成选取 · Shift 锁定正方形 · Alt 居中对称");
     }
 
     /// <summary>一键截取触发截图前的前台窗口</summary>
@@ -1260,6 +1749,18 @@ public partial class CaptureOverlayWindow : Window
             if (a.Tool == AnnotationTool.Text && (a.X2 <= a.X1 || a.Y2 <= a.Y1))
                 AnnotationRenderer.UpdateTextBounds(a); // 兼容旧标注未记录包围盒的情况
 
+            // 序号：命中圆形标记范围即可选中并整体拖动（半径按绘制公式 10+粗细，换算为 DIP）
+            if (a.Tool == AnnotationTool.Number)
+            {
+                var center = ToDipFromPhysical(new System.Drawing.Point(a.X1, a.Y1));
+                var dipScale = _workBitmap != null && _workBitmap.Width > 0
+                    ? (double)_selWidthDip / _workBitmap.Width : 1.0;
+                var radiusDip = Math.Max(8, (10 + a.Thickness) * dipScale) + 4;
+                if (Distance(dip, center) <= radiusDip)
+                    return (a, AnchorEditMode.Move);
+                continue;
+            }
+
             // 气泡尾巴尖端的圆点优先命中，方便把尾巴拖到目标位置
             if (AnnotationRenderer.IsCalloutTool(a.Tool) && a.TailX >= 0 && a.TailY >= 0)
             {
@@ -1482,6 +1983,13 @@ public partial class CaptureOverlayWindow : Window
                     _selectedAction.Y2 = Math.Clamp(_anchorOrigY2 + dy, 0, h - 1);
                     break;
                 case AnchorEditMode.Move:
+                    if (_selectedAction.Tool == AnnotationTool.Number)
+                    {
+                        // 序号只有中心点 (X1,Y1)，X2/Y2 无意义：按中心点平移并钳制在画布内
+                        _selectedAction.X1 = Math.Clamp(_anchorOrigX1 + dx, 0, w - 1);
+                        _selectedAction.Y1 = Math.Clamp(_anchorOrigY1 + dy, 0, h - 1);
+                        break;
+                    }
                     var minX = Math.Min(_anchorOrigX1, _anchorOrigX2);
                     var maxX = Math.Max(_anchorOrigX1, _anchorOrigX2);
                     var minY = Math.Min(_anchorOrigY1, _anchorOrigY2);
@@ -2433,6 +2941,63 @@ public partial class CaptureOverlayWindow : Window
 
     // ==================== 快捷键 ====================
 
+    /// <summary>
+    /// 窗口级快捷键优先在 PreviewKeyDown 处理：焦点停在工具栏按钮、粗细/字号输入框时，
+    /// Ctrl+S / Ctrl+C / Enter 仍能生效（不会因文本框提前吞键或旧焦点判断而失效）。
+    /// </summary>
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) return; // Esc 交给 Window_KeyDown / 输入框自身处理
+
+        var ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        var inTextInput = TextInputBox.Visibility == Visibility.Visible && TextInputBox.IsKeyboardFocusWithin;
+        var inToolInput = ThicknessBox.IsKeyboardFocusWithin || TextFontSizeBox.IsKeyboardFocusWithin;
+
+        if (ctrl)
+        {
+            // 正在输入标注文字：Ctrl+C 等留给输入框内文字编辑
+            if (inTextInput) return;
+            switch (e.Key)
+            {
+                case Key.S:
+                    if (_stage == Stage.Selecting) return;
+                    e.Handled = true;
+                    ActionButton_Click(SaveButtonProxy(), new RoutedEventArgs());
+                    return;
+                case Key.C:
+                    if (_stage == Stage.Selecting) return;
+                    e.Handled = true;
+                    CopyToClipboardAndFinish();
+                    return;
+                case Key.Z:
+                    if (inToolInput) return;
+                    if (_stage == Stage.Editing) { e.Handled = true; Undo(); }
+                    return;
+                case Key.Y:
+                    if (inToolInput) return;
+                    if (_stage == Stage.Editing) { e.Handled = true; Redo(); }
+                    return;
+            }
+            return;
+        }
+
+        // Enter：焦点停在工具栏按钮上时也不会误触按钮，按当前阶段确认
+        if (e.Key == Key.Enter && !inTextInput && !inToolInput &&
+            (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+        {
+            if (_stage == Stage.Selecting)
+            {
+                e.Handled = true;
+                SelectFullScreen();
+            }
+            else if (_stage == Stage.Adjust || _stage == Stage.Editing)
+            {
+                e.Handled = true;
+                CopyToClipboardAndFinish();
+            }
+        }
+    }
+
     private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
@@ -2460,6 +3025,8 @@ public partial class CaptureOverlayWindow : Window
 
         if (_stage == Stage.Selecting)
         {
+            // 拖拽中不响应窗口级快捷键（此时 Alt/Shift 用于选框约束）
+            if (_isSelecting) return;
             // 尚未框选时按 Enter：直接选中整个屏幕
             if (e.Key == Key.Enter)
             {

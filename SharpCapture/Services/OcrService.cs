@@ -73,7 +73,12 @@ public sealed class OcrService : IDisposable
         var latinDict = Path.Combine(modelsDir, "ppocrv5_latin_dict.txt");
 
         // 中文识别器（可选下载）。存在则优先用中文。
-        var chRec = Path.Combine(modelsDir, "ch_PP-OCRv5_rec_mobile_infer.onnx");
+        // 优先 server 识别器：mobile 小模型对结构相近的字（如 膏→有/音）误判严重，
+        // 实测同一张商品名截图 server 全部识别正确、mobile 三行全错。
+        // 安装包只带 mobile（默认最小模型），server 由程序首次启动后自动下载，成功后再切换。
+        var chRecServer = Path.Combine(modelsDir, "ch_PP-OCRv5_rec_server.onnx");
+        var chRecMobile = Path.Combine(modelsDir, "ch_PP-OCRv5_rec_mobile_infer.onnx");
+        var chRec = File.Exists(chRecServer) ? chRecServer : chRecMobile;
         var chDict = Path.Combine(modelsDir, "ppocrv5_ch_dict.txt");
 
         if (_language.Equals("ch", StringComparison.OrdinalIgnoreCase) &&

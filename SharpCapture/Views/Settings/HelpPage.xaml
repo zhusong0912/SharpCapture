@@ -66,7 +66,13 @@
                             <Run FontWeight="SemiBold" Text="工具一览："/>选择（V）、图形（1 矩形、2 椭圆）、直线（3）、箭头（4）、画笔（5）、文字（6）、序号（7）、马赛克（8）、高亮（9）、模糊（0）。「图形」按钮点开可选矩形、圆角矩形、椭圆、三角形、菱形、五边形、六边形、五角星、箭头块以及带尾巴的气泡；画完的箭头/直线/图形可拖锚点改大小、拖主体移动，气泡还能拖动尾巴圆点指向目标；选中后按 Delete 删除，调滑块或数字框可实时改选中项粗细。
                         </TextBlock>
                         <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            <Run FontWeight="SemiBold" Text="序号选中与拖动："/>用「序号」工具（快捷键 7）在画面上点好序号后，切到「选择」工具（快捷键 V），再点击任意序号会出现一圈虚线高亮，按住即可把它拖到新位置（会自动限制在截图范围内）；鼠标悬停在序号上会显示可移动光标，点空白处取消选中。虚线高亮只在编辑时显示，不会出现在复制或保存的图片里；撤销/重做与删除选中序号保持原有行为。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
                             <Run FontWeight="SemiBold" Text="常用快捷键："/>Enter 复制并结束，双击截图区域快速复制到剪贴板（标注完成后也可直接用），Ctrl+C 复制，Ctrl+S 保存文件，Ctrl+Z / Ctrl+Y 撤销/重做，L 进入滚动长截图，O 识别图中文字，Esc 取消截图。
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            <Run FontWeight="SemiBold" Text="智能元素选择："/>框选阶段移动鼠标会自动识别并贴合窗口内的 UI 元素（窗口 / 主区域 / 内容区 / 卡片 / 图表 / 控件），底部会显示当前层级；滚轮 ↑/↓ 切换到父/子层级，按住 Alt 可切换重叠窗口；按住拖拽则自由框选任意区域；拖拽或调整选区时按住 Shift 锁定正方形、按住 Alt 以中心对称缩放；单击选中元素后进入调整、可拖动边框微调；选定后按右键取消当前选区重新选择（Esc 取消整次截图）。
                         </TextBlock>
                     </StackPanel>
                 </Border>
@@ -87,7 +93,7 @@
                     <StackPanel>
                         <TextBlock Text="4. 贴图" Style="{StaticResource CardTitle}"/>
                         <TextBlock Style="{StaticResource CardDesc}">
-                            截图工具栏点「贴图」（图钉图标）可把当前图片钉在屏幕最前面，方便对照抄写或核对数据。贴图上按住可拖动位置，滚轮可缩放大小，右键菜单可调透明度/关闭；在「常规 → 贴图」可设默认透明度。
+                            截图工具栏点「贴图」（图钉图标）可把当前图片钉在屏幕最前面，方便对照抄写或核对数据。贴图上按住可拖动位置，滚轮可缩放大小并在底部显示当前缩放百分比；贴图会自动识别图中文字，拖选文字后按 Ctrl+C 或右键「复制选中文字」即可复制。右键菜单可置顶/关闭，在「常规 → 贴图」可设默认透明度。
                         </TextBlock>
                     </StackPanel>
                 </Border>

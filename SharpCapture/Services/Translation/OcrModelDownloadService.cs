@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 
 namespace SharpCapture.Services.Translation;
 
@@ -22,15 +23,31 @@ public sealed class OcrModelDownloadService
 {
     public const string RecFileName = "ch_PP-OCRv5_rec_mobile_infer.onnx";
     public const string DictFileName = "ppocrv5_ch_dict.txt";
+    /// <summary>高精度中文识别模型（约 84MB），不随安装包分发，程序启动后自动下载到模型目录。</summary>
+    public const string ServerRecFileName = "ch_PP-OCRv5_rec_server.onnx";
 
     // 只做下限校验（>10MB / >20KB），避免词典小改动导致误判
     private const long MinRecSize = 10_000_000;
     private const long MinDictSize = 20_000;
+    private const long MinServerRecSize = 80_000_000;
+    private const string ServerRecSha256 = "e09385400eaaaef34ceff54aeb7c4f0f1fe014c27fa8b9905d4709b65746562a";
 
-    private static readonly HttpClient HttpClient = new()
+    private static readonly string[] ServerRecUrls =
     {
-        Timeout = Timeout.InfiniteTimeSpan
+        "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_server.onnx",
+        "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_server.onnx"
     };
+
+    private static readonly HttpClient HttpClient = CreateHttpClient();
+
+    private static HttpClient CreateHttpClient()
+    {
+        // ModelScope 的 CDN 会拒绝没有 User-Agent 的请求（直接 403），必须显式带上
+        var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) SharpCapture/1.0");
+        client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
+        return client;
+    }
 
     private static readonly (string File, string[] Urls, long MinSize)[] Files =
     {
@@ -67,6 +84,37 @@ public sealed class OcrModelDownloadService
         return true;
     }
 
+    /// <summary>高精度中文识别模型（server）是否已下载完成</summary>
+    public bool IsServerReady()
+    {
+        var path = Path.Combine(GetModelDirectory(), ServerRecFileName);
+        return File.Exists(path) && new FileInfo(path).Length >= MinServerRecSize;
+    }
+
+    /// <summary>
+    /// 后台自动下载高精度中文识别模型（约 84MB）。安装包只带最小 mobile 模型，
+    /// 安装后首次启动由 App 调用本方法补齐；失败/取消后下次启动会重试，不影响 mobile 模型正常识别。
+    /// </summary>
+    public async Task DownloadServerAsync(
+        IProgress<(int percent, string status)>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (IsServerReady())
+        {
+            progress?.Report((100, "高精度中文 OCR 模型已就绪"));
+            return;
+        }
+
+        var dir = GetModelDirectory();
+        TryDeleteOldTempFiles(dir);
+
+        await DownloadOneAsync(
+            Path.Combine(dir, ServerRecFileName), ServerRecUrls, MinServerRecSize,
+            "高精度中文识别模型", 0, 1, progress, ct, ServerRecSha256);
+
+        progress?.Report((100, "高精度中文 OCR 模型下载完成"));
+    }
+
     /// <summary>
     /// 下载并安装中文 OCR 识别模型。progress 回调 (总百分比, 状态文本)。
     /// </summary>
@@ -98,7 +146,8 @@ public sealed class OcrModelDownloadService
     private static async Task DownloadOneAsync(
         string destPath, string[] urls, long minSize, string label,
         int fileIndex, int fileCount,
-        IProgress<(int percent, string status)>? progress, CancellationToken ct)
+        IProgress<(int percent, string status)>? progress, CancellationToken ct,
+        string? expectedSha256 = null)
     {
         // 每次下载使用独立临时文件，避免旧版固定名残留被占用/覆盖
         var tempPath = destPath + ".download." + Guid.NewGuid().ToString("N");
@@ -176,6 +225,17 @@ public sealed class OcrModelDownloadService
                             TryDeleteFile(tempPath);
                             lastError = new IOException($"{label}文件不完整（{FormatSize(actual)}）");
                             continue; // 重试当前 URL
+                        }
+
+                        if (!string.IsNullOrEmpty(expectedSha256))
+                        {
+                            var actualHash = await ComputeSha256Async(tempPath, attemptCts.Token);
+                            if (!actualHash.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
+                            {
+                                TryDeleteFile(tempPath);
+                                lastError = new IOException($"{label}文件校验失败（SHA256 不匹配）");
+                                break; // 换下一个下载源，避免重复下载同一坏文件
+                            }
                         }
 
                         if (File.Exists(destPath)) TryDeleteFile(destPath);
@@ -261,13 +321,26 @@ public sealed class OcrModelDownloadService
         await dst.FlushAsync(ct);
     }
 
+    private static async Task<string> ComputeSha256Async(string path, CancellationToken ct)
+    {
+        using var sha = SHA256.Create();
+        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await fs.ReadAsync(buffer, ct)) > 0)
+            sha.TransformBlock(buffer, 0, read, null, 0);
+        sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+        return Convert.ToHexString(sha.Hash!).ToLowerInvariant();
+    }
+
     /// <summary>清理旧版固定名 .download 残留文件；删不掉就忽略</summary>
     private static void TryDeleteOldTempFiles(string dir)
     {
         try
         {
-            foreach (var path in Directory.EnumerateFiles(dir, "*.download"))
-                TryDeleteFile(path);
+            foreach (var pattern in new[] { "*.download", "*.download.*" })
+                foreach (var path in Directory.EnumerateFiles(dir, pattern))
+                    TryDeleteFile(path);
         }
         catch { /* 忽略清理失败 */ }
     }

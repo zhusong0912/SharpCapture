@@ -8,7 +8,9 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         Cursor="Cross"
+        Focusable="True"
         Loaded="Window_Loaded"
+        PreviewKeyDown="Window_PreviewKeyDown"
         KeyDown="Window_KeyDown"
         MouseLeftButtonDown="Window_MouseLeftButtonDown"
         MouseRightButtonDown="Window_MouseRightButtonDown"
@@ -72,9 +74,18 @@
             <StackPanel>
                 <TextBlock x:Name="WindowHighlightTitle" Foreground="#FFFFFF" FontSize="12"
                            FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="360"/>
-                <TextBlock x:Name="WindowHighlightHint" Text="单击选整窗 · 滚轮/Alt 切换 · Space 截活动窗"
+                <TextBlock x:Name="WindowHighlightHint" Text="单击选元素/整窗 · 滚轮切层级 · Alt 切重叠窗口 · Space 截活动窗"
                            Foreground="#FFB8B8B8" FontSize="10" Margin="0,2,0,0"/>
             </StackPanel>
+        </Border>
+
+        <!-- 智能 UI 元素识别高亮 + 尺寸标签（悬停时贴合窗口内的 UI 元素） -->
+        <Rectangle x:Name="ElementHighlight" Stroke="#FF00B4FF" StrokeThickness="1.5" Fill="#1400B4FF"
+                   Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <Border x:Name="ElementSizeTip" Visibility="Collapsed" Background="#E81E1E1E" BorderBrush="#6600B4FF"
+                BorderThickness="1" CornerRadius="4" Padding="6,2"
+                HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+            <TextBlock x:Name="ElementSizeText" Text="" Foreground="White" FontSize="11" FontFamily="Consolas"/>
         </Border>
 
         <Rectangle x:Name="SelectionRectangle" Stroke="#FF00B4FF" StrokeThickness="1.5" Visibility="Collapsed"
@@ -373,6 +384,18 @@
                  AcceptsReturn="True" TextWrapping="NoWrap"
                  VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
                  TextChanged="TextInputBox_TextChanged" KeyDown="TextInputBox_KeyDown"/>
+
+        <!-- 底部层级面包屑：当前识别的 UI 元素层级（窗口 > 主区域 > 内容区 > 卡片 > 图表/元素） -->
+        <Border x:Name="LevelBreadcrumb" Visibility="Collapsed" Background="#F5FFFFFF" CornerRadius="14"
+                Padding="14,7" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,28"
+                IsHitTestVisible="False">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="当前层级" FontSize="12" Foreground="#FF6B727C" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <StackPanel x:Name="BreadcrumbItems" Orientation="Horizontal" VerticalAlignment="Center"/>
+                <TextBlock Text="滚轮 ↑上一级 ↓下一级   Shift 正方形   Alt 对称   右键重选" FontSize="11"
+                           Foreground="#FF9AA0A8" VerticalAlignment="Center" Margin="14,0,0,0"/>
+            </StackPanel>
+        </Border>
 
         <!-- 顶层辅助层：十字准线 / 选区控制点 / 放大镜（不拦截鼠标，命中由坐标计算） -->
         <Canvas x:Name="TopCanvas" IsHitTestVisible="False">

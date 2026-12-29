@@ -23,7 +23,7 @@
             <TextBlock Text="Alt + W    截屏翻译（框选后直接 OCR + 翻译）" FontSize="13" Margin="0,4" FontFamily="Consolas"/>
             <TextBlock Text="Alt + E / Q / S    划词翻译 / 输入翻译 / 静默OCR" FontSize="13" Margin="0,4" FontFamily="Consolas"/>
             <TextBlock Text="设置 → 热键可另绑：延时 3 秒截图、截图复制/保存/贴图、滚动截图、文字识别后复制" FontSize="12" Margin="0,6,0,2" FontFamily="Consolas"/>
-            <TextBlock Text="截图内：单击窗口选整窗，拖动/控制点调选区，Enter/双击复制，1-0 选工具；工具栏「文字识别」或 O 键只 OCR 识别文字" FontSize="12" Margin="0,10,0,2" FontFamily="Consolas"/>
+            <TextBlock Text="截图内：移动鼠标自动识别 UI 元素/整窗，滚轮切层级，拖动/控制点调选区，Enter/双击复制，1-0 选工具；工具栏「文字识别」或 O 键只 OCR 识别文字" FontSize="12" Margin="0,10,0,2" FontFamily="Consolas"/>
             <TextBlock Text="滚动长截图：选区调整/标注时按 L（或点工具栏滚动图标），自己滚轮滚动，左键结束，Esc 取消" FontSize="12" Margin="0,2,0,2" FontFamily="Consolas"/>
             <TextBlock Text="托盘右键    菜单（截图 / 截图翻译 / 设置 / 退出）" FontSize="13" Margin="0,10,0,4" FontFamily="Consolas"/>
         </StackPanel>

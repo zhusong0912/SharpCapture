@@ -12,15 +12,15 @@
 ;   2. 不再把 1.1GB 的翻译模型 qwen2.5-1.5b-instruct-q4_k_m.gguf 打进安装包。
 ;      程序首次翻译时会自动弹出下载窗（App.xaml.cs 的 EnsureModelReadyAsync），
 ;      从镜像下载到安装目录\Models\；设置里也可手动下载/导入本地模型。
-;   3. 保留 models\v5（约 30MB）：OCR 的文字检测/方向分类/英文识别模型由 RapidOcrNet
-;      依赖，没有在线下载通道，必须随程序分发。
+;   3. 保留 models\v5（约 30MB）：OCR 文字检测/方向分类/中英文最小识别模型随程序分发，
+;      保证装完即可识别中文；高精度 server 识别模型（约 84MB）不打包，安装后程序启动时自动下载。
 ;   4. 卸载时清理 HKCU Run 开机自启项（由程序「设置 → 常规」写入），避免残留。
 ;   5. 根目录 *.dll / *.json / *.pdb 用通配符包含。旧脚本逐条列举，漏掉了精简输出后
 ;      扁平到 exe 根目录的 onnxruntime.dll、libSkiaSharp.dll 等，装完 OCR 直接失效。
 ;      通配符可避免以后新增依赖再次漏打包。
 ;
 ; 提示：程序为自包含发布（SelfContained=true），.NET 8 桌面运行时已打进安装包，
-;       目标机无需预装任何 .NET 运行时；代价是安装包约 90～100MB（已含 OCR 模型）。
+;       目标机无需预装任何 .NET 运行时；代价是安装包约 90MB（已含最小 OCR 模型）。
 
 #define MyAppName "锐截 SharpCapture"
 ; 版本号唯一来源：version.ini 的 [version] number。缺少该文件时回退到 0.1.0。
@@ -78,7 +78,7 @@ Source: "{#MySourceDir}\*.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MySourceDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MySourceDir}\*.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MySourceDir}\*.pdb"; DestDir: "{app}"; Flags: ignoreversion
-; OCR 模型（约 30MB，必需）；翻译 GGUF 模型不打包，安装后由程序引导下载。
+; OCR 最小模型（约 30MB，必需）；高精度 server 模型与翻译 GGUF 模型不打包，安装后由程序自动下载。
 Source: "{#MySourceDir}\models\v5\*"; DestDir: "{app}\models\v5"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 原生库仅 win-x64（约 20MB），供翻译引擎按 CPU 指令集加载。
 Source: "{#MySourceDir}\runtimes\*"; DestDir: "{app}\runtimes"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -92,6 +92,11 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#DoubleAmp(MyAppName)}}"; Flags: nowait postinstall skipifsilent
 ; 程序内「下载并安装更新」使用 /SILENT 参数安装，安装完成后自动重新启动程序
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: IsSilentInstall
+
+[UninstallDelete]
+; 卸载时清理程序自动下载的高精度 OCR 模型与未完成的临时下载文件
+Type: files; Name: "{app}\models\v5\ch_PP-OCRv5_rec_server.onnx"
+Type: files; Name: "{app}\models\v5\*.download.*"
 
 [Code]
 // 安装时不写开机自启（交由程序设置项控制），卸载时清理残留启动项。

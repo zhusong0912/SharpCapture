@@ -12,6 +12,7 @@
         Closing="Window_Closing"
         MouseLeftButtonDown="Window_MouseLeftButtonDown"
         MouseWheel="Window_MouseWheel"
+        PreviewKeyDown="Window_PreviewKeyDown"
         KeyDown="Window_KeyDown"
         MouseEnter="Window_MouseEnter"
         MouseLeave="Window_MouseLeave">
@@ -22,7 +23,7 @@
                 <!-- 中文右键菜单（覆盖英文系统下 TextBox 默认的 Cut / Copy / Paste） -->
                 <ContextMenu x:Name="PinMenu" ContextMenuOpening="PinMenu_ContextMenuOpening">
                     <MenuItem Header="复制贴图" Click="CopyButton_Click"/>
-                    <MenuItem x:Name="MiCopySelectedText" Header="复制选中文字" Click="CopySelectedText_Click"/>
+                    <MenuItem x:Name="MiCopySelectedText" Header="复制选中文字 (Ctrl+C)" Click="CopySelectedText_Click"/>
                     <MenuItem x:Name="MiCopyAllText" Header="复制全部识别文字" Click="CopyAllText_Click"/>
                     <MenuItem x:Name="MiRecognizeText" Header="识别图中文字" Click="RecognizeTextMenuItem_Click"/>
                     <MenuItem x:Name="MiToggleTopMost" Header="取消置顶" Click="ToggleTopMost_Click"/>
@@ -43,6 +44,15 @@
         <!-- 悬停高亮边框：只做视觉叠加，不占布局，不影响图片尺寸 -->
         <Border x:Name="HighlightBorder" BorderBrush="#FF00B4FF" BorderThickness="1"
                 Visibility="Collapsed" IsHitTestVisible="False"/>
+        <!-- 滚轮缩放时短暂显示的百分比提示，不参与命中测试 -->
+        <Border x:Name="ZoomIndicator"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="0,0,0,8" Padding="9,3"
+                Background="#CC1E1E1E" CornerRadius="6"
+                Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="15">
+            <TextBlock x:Name="ZoomIndicatorText" Text="100%"
+                       Foreground="White" FontSize="12" FontWeight="SemiBold"/>
+        </Border>
         <!-- 置顶切换按钮：与截屏翻译窗 / 文字识别窗共用同一套图钉样式（蓝=已置顶、灰=未置顶） -->
         <Button x:Name="TopMostButton" Style="{StaticResource PinIconButton}"
                 HorizontalAlignment="Right" VerticalAlignment="Top"

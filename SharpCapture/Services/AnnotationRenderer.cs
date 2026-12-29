@@ -387,6 +387,14 @@ public static class AnnotationRenderer
             handles = BoxHandles(rect);
             drawTail = IsCalloutTool(a.Tool) && a.TailX >= 0 && a.TailY >= 0;
         }
+        else if (a.Tool is AnnotationTool.Number)
+        {
+            // 序号是圆形标记：只支持整体拖动，画一圈虚线高亮表示已选中（无缩放控制点）
+            var center = new PointF(a.X1, a.Y1);
+            var rad = 10 + a.Thickness + 5;
+            g.DrawEllipse(halo, center.X - rad, center.Y - rad, rad * 2, rad * 2);
+            return;
+        }
         else if (a.Tool is AnnotationTool.Text)
         {
             g.DrawRectangle(halo, NormRect(a));

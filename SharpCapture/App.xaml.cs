@@ -104,6 +104,28 @@ public partial class App : System.Windows.Application
 
         // 10. 后台静默上报匿名启动计数（每天最多一次，可在设置页关闭）
         _ = ReportUsageStatsAsync();
+
+        // 11. 后台自动下载高精度中文 OCR 模型（安装包只带最小 mobile 模型，下载完成后优先使用 server 模型）
+        _ = DownloadEnhancedOcrModelAsync();
+    }
+
+    /// <summary>
+    /// 安装/首次启动后自动下载高精度中文 OCR 模型（约 84MB）。
+    /// 默认使用随安装包分发的 mobile 模型正常识别；下载成功后释放旧 OCR 引擎，
+    /// 下次识别/贴图自动切换到 server 模型。失败或离线时静默忽略，下次启动重试。
+    /// </summary>
+    private async Task DownloadEnhancedOcrModelAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8));
+            var svc = new OcrModelDownloadService();
+            if (svc.IsServerReady()) return;
+            await svc.DownloadServerAsync();
+            if (!svc.IsServerReady()) return;
+            await Dispatcher.InvokeAsync(InvalidateWorkflow);
+        }
+        catch { /* 后台下载失败静默忽略，不影响 mobile 模型使用 */ }
     }
 
     /// <summary>延迟几秒上报最小化匿名统计，失败静默忽略，不影响启动与使用</summary>

@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using SharpCapture.Services;
 using Application = System.Windows.Application;
 using Brushes = System.Windows.Media.Brushes;
@@ -42,10 +43,18 @@ public partial class PinWindow : Window
     private (int Line, int Char)? _selAnchor;
     private (int Line, int Char)? _selFocus;
     private bool _selecting;
+    private readonly DispatcherTimer _zoomIndicatorTimer;
 
     public PinWindow()
     {
         InitializeComponent();
+        // 缩放百分比提示：显示约 0.9 秒后自动淡出隐藏
+        _zoomIndicatorTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+        _zoomIndicatorTimer.Tick += (_, _) =>
+        {
+            _zoomIndicatorTimer.Stop();
+            ZoomIndicator.Visibility = Visibility.Collapsed;
+        };
     }
 
     /// <summary>用截图 Bitmap 创建贴图窗（构造后即释放源位图：ToBitmapSource 已把像素拷入新缓冲）</summary>
@@ -127,6 +136,7 @@ public partial class PinWindow : Window
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         _closed = true;
+        _zoomIndicatorTimer.Stop();
     }
 
     private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -165,6 +175,33 @@ public partial class PinWindow : Window
 
         _zoom = newZoom;
         ApplyPixelSize();
+        ShowZoomIndicator();
+    }
+
+    /// <summary>在贴图底部短暂显示当前缩放百分比（如 110%）。</summary>
+    private void ShowZoomIndicator()
+    {
+        ZoomIndicatorText.Text = $"{Math.Round(_zoom * 100)}%";
+        ZoomIndicator.Visibility = Visibility.Visible;
+        _zoomIndicatorTimer.Stop();
+        _zoomIndicatorTimer.Start();
+    }
+
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.C && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            if (TryCopySelectedText()) e.Handled = true;
+        }
+    }
+
+    /// <summary>复制当前选中的文字；没有选中或选区为空时返回 false。</summary>
+    private bool TryCopySelectedText()
+    {
+        var text = GetSelectedText();
+        if (string.IsNullOrEmpty(text)) return false;
+        ClipboardHelper.SetText(text);
+        return true;
     }
 
     private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -460,9 +497,7 @@ public partial class PinWindow : Window
 
     private void CopySelectedText_Click(object sender, RoutedEventArgs e)
     {
-        var text = GetSelectedText();
-        if (!string.IsNullOrEmpty(text))
-            ClipboardHelper.SetText(text);
+        TryCopySelectedText();
     }
 
     private void CopyAllText_Click(object sender, RoutedEventArgs e)
