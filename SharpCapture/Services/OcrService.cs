@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using RapidOcrNet;
+using SharpCapture.Services.Translation;
 using SkiaSharp;
 
 namespace SharpCapture.Services;
@@ -51,14 +52,62 @@ public sealed class OcrService : IDisposable
     private RapidOcr? _ocr;
     private bool _initialized;
     private readonly string _language;
+    private readonly string _recModel;
 
-    public OcrService(string language = "ch")
+    public OcrService(string language = "ch", string recModel = OcrModelDownloadService.ModelKeyMobile)
     {
         _language = language;
+        _recModel = recModel;
     }
 
     /// <summary>是否已加载中文识别模型</summary>
     public bool HasChineseModel { get; private set; }
+
+    /// <summary>当前实际加载的识别模型文件名（Initialize 后有效，供设置页显示）</summary>
+    public string? ActiveRecModelFileName { get; private set; }
+
+    /// <summary>按语言、用户选择的模型与磁盘文件推断下一次初始化将使用的识别模型文件名（不加载模型）</summary>
+    public static string ResolveRecModelFileName(
+        string language, string recModel = OcrModelDownloadService.ModelKeyMobile)
+    {
+        const string latin = "latin_PP-OCRv5_rec_mobile_infer.onnx";
+        if (!language.Equals("ch", StringComparison.OrdinalIgnoreCase))
+            return latin;
+
+        var modelsDir = Path.Combine(AppContext.BaseDirectory, "models", "v5");
+        var chDict = Path.Combine(modelsDir, OcrModelDownloadService.DictFileName);
+        var hasDict = File.Exists(chDict);
+        var hasV6 = File.Exists(Path.Combine(OcrModelDownloadService.GetV6ModelDirectory(),
+                        OcrModelDownloadService.V6RecFileName)) &&
+                    File.Exists(Path.Combine(OcrModelDownloadService.GetV6ModelDirectory(),
+                        OcrModelDownloadService.V6DictFileName));
+        var hasServer = hasDict && File.Exists(Path.Combine(modelsDir, OcrModelDownloadService.ServerRecFileName));
+        var hasMobile = hasDict && File.Exists(Path.Combine(modelsDir, OcrModelDownloadService.RecFileName));
+
+        // 优先使用用户显式选择的模型；所选模型尚未下载时按 v6 > server > mobile 回退，
+        // 保证不会因为偏好指向缺失文件而退化成只能识别英文的 latin 模型。
+        if (recModel.Equals(OcrModelDownloadService.ModelKeyV6, StringComparison.OrdinalIgnoreCase) && hasV6)
+            return OcrModelDownloadService.V6RecFileName;
+        if (recModel.Equals(OcrModelDownloadService.ModelKeyServer, StringComparison.OrdinalIgnoreCase) && hasServer)
+            return OcrModelDownloadService.ServerRecFileName;
+        if (recModel.Equals(OcrModelDownloadService.ModelKeyMobile, StringComparison.OrdinalIgnoreCase) && hasMobile)
+            return OcrModelDownloadService.RecFileName;
+
+        if (hasV6) return OcrModelDownloadService.V6RecFileName;
+        if (hasServer) return OcrModelDownloadService.ServerRecFileName;
+        if (hasMobile) return OcrModelDownloadService.RecFileName;
+        return latin;
+    }
+
+    /// <summary>识别模型文件名 → 界面显示名</summary>
+    public static string GetModelDisplayName(string? fileName) => fileName switch
+    {
+        OcrModelDownloadService.V6RecFileName => "PP-OCRv6 medium（高精度中文，约 76MB）",
+        OcrModelDownloadService.ServerRecFileName => "PP-OCRv5 server（旧版高精度中文，约 84MB）",
+        OcrModelDownloadService.RecFileName => "PP-OCRv5 mobile（默认小型中文，约 16MB）",
+        "latin_PP-OCRv5_rec_mobile_infer.onnx" => "PP-OCRv5 latin（内置英文识别器）",
+        _ => "未加载"
+    };
 
     public void Initialize()
     {
@@ -72,26 +121,41 @@ public sealed class OcrService : IDisposable
         var latinRec = Path.Combine(modelsDir, "latin_PP-OCRv5_rec_mobile_infer.onnx");
         var latinDict = Path.Combine(modelsDir, "ppocrv5_latin_dict.txt");
 
-        // 中文识别器（可选下载）。存在则优先用中文。
-        // 优先 server 识别器：mobile 小模型对结构相近的字（如 膏→有/音）误判严重，
-        // 实测同一张商品名截图 server 全部识别正确、mobile 三行全错。
-        // 安装包只带 mobile（默认最小模型），server 由程序首次启动后自动下载，成功后再切换。
-        var chRecServer = Path.Combine(modelsDir, "ch_PP-OCRv5_rec_server.onnx");
-        var chRecMobile = Path.Combine(modelsDir, "ch_PP-OCRv5_rec_mobile_infer.onnx");
-        var chRec = File.Exists(chRecServer) ? chRecServer : chRecMobile;
-        var chDict = Path.Combine(modelsDir, "ppocrv5_ch_dict.txt");
-
-        if (_language.Equals("ch", StringComparison.OrdinalIgnoreCase) &&
-            File.Exists(chRec) && File.Exists(chDict))
+        // 中文识别器由用户在「设置 → 文字识别（OCR）」选择，默认随包自带的 mobile（最小模型）。
+        // 识别不准时可手动下载 v6 medium / v5 server，下载完成自动切换并立即生效。
+        var v6Dir = OcrModelDownloadService.GetV6ModelDirectory();
+        var v6Rec = Path.Combine(v6Dir, OcrModelDownloadService.V6RecFileName);
+        var v6Dict = Path.Combine(v6Dir, OcrModelDownloadService.V6DictFileName);
+        var chRecServer = Path.Combine(modelsDir, OcrModelDownloadService.ServerRecFileName);
+        var chRecMobile = Path.Combine(modelsDir, OcrModelDownloadService.RecFileName);
+        var chDict = Path.Combine(modelsDir, OcrModelDownloadService.DictFileName);
+        var resolved = ResolveRecModelFileName(_language, _recModel);
+        string? chRec = resolved switch
         {
-            _ocr.InitModels(detPath: detPath, clsPath: clsPath, recPath: chRec, keysPath: chDict);
+            OcrModelDownloadService.V6RecFileName => v6Rec,
+            OcrModelDownloadService.ServerRecFileName => chRecServer,
+            OcrModelDownloadService.RecFileName => chRecMobile,
+            _ => null
+        };
+        string? recDict = resolved switch
+        {
+            OcrModelDownloadService.V6RecFileName => v6Dict,
+            OcrModelDownloadService.ServerRecFileName or OcrModelDownloadService.RecFileName => chDict,
+            _ => null
+        };
+
+        if (chRec != null && recDict != null)
+        {
+            _ocr.InitModels(detPath: detPath, clsPath: clsPath, recPath: chRec, keysPath: recDict);
             HasChineseModel = true;
+            ActiveRecModelFileName = Path.GetFileName(chRec);
         }
         else
         {
             // 回退到自带的 latin 识别器（英文/数字可靠，中文不行）
             _ocr.InitModels(detPath: detPath, clsPath: clsPath, recPath: latinRec, keysPath: latinDict);
             HasChineseModel = false;
+            ActiveRecModelFileName = Path.GetFileName(latinRec);
         }
 
         _initialized = true;

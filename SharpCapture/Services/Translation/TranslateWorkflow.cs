@@ -34,13 +34,18 @@ public sealed class TranslateWorkflow : IAsyncDisposable
     private long _lastLocalUseTicks;
     private volatile bool _disposed;
 
-    public TranslateWorkflow(string ocrLanguage = "ch")
+    public TranslateWorkflow(
+        string ocrLanguage = "ch",
+        string ocrRecModel = OcrModelDownloadService.ModelKeyMobile)
     {
-        _ocr = new OcrService(ocrLanguage);
+        _ocr = new OcrService(ocrLanguage, ocrRecModel);
         _lastLocalUseTicks = DateTime.UtcNow.Ticks;
         _idleUnloadTimer = new System.Threading.Timer(
             OnIdleUnloadCheck, null, IdleCheckInterval, IdleCheckInterval);
     }
+
+    /// <summary>当前 OCR 引擎已加载的识别模型文件名；尚未初始化返回 null</summary>
+    public string? ActiveOcrModelFileName => _ocrInitialized ? _ocr.ActiveRecModelFileName : null;
 
     /// <summary>本地引擎被使用前调用，刷新"最后使用时间"，推迟卸载。</summary>
     private void TouchLocalUse() =>

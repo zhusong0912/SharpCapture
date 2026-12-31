@@ -8,9 +8,11 @@ using System.Security.Cryptography;
 namespace SharpCapture.Services.Translation;
 
 /// <summary>
-/// 中文 OCR 识别模型下载服务：PP-OCRv5 中文识别模型（约 16MB）+ 字典（约 74KB）。
-/// RapidOcrNet 只自带英文(latin)识别器，中文截图必须额外下载中文识别模型才能识别。
-/// 文件放到 exe 目录的 models\v5\ 下（与 RapidOcrNet 自带模型同目录），下载后用 OcrService 自动优先加载。
+/// 中文 OCR 识别模型下载服务：支持 3 种识别模型按需下载与校验。
+/// - mobile：PP-OCRv5 中文小模型（约 16MB）+ 字典（约 74KB），随安装包分发，默认使用；
+/// - server：PP-OCRv5 server（约 84MB），识别不准时可在设置页手动下载；
+/// - v6：PP-OCRv6 medium（约 76MB），字典随包分发，识别不准时可在设置页手动下载。
+/// 程序启动不会自动下载高精度模型；下载完成由设置页自动切换并立即生效。
 /// 优先 hf-mirror 镜像，失败回退 ModelScope。
 ///
 /// 可靠性要点（与 ModelDownloadService 对齐）：
@@ -21,21 +23,40 @@ namespace SharpCapture.Services.Translation;
 /// </summary>
 public sealed class OcrModelDownloadService
 {
+    /// <summary>模型选择配置键：默认最小模型（随包自带）</summary>
+    public const string ModelKeyMobile = "mobile";
+    /// <summary>模型选择配置键：PP-OCRv5 server 高精度模型</summary>
+    public const string ModelKeyServer = "server";
+    /// <summary>模型选择配置键：PP-OCRv6 medium 高精度模型</summary>
+    public const string ModelKeyV6 = "v6";
+
     public const string RecFileName = "ch_PP-OCRv5_rec_mobile_infer.onnx";
     public const string DictFileName = "ppocrv5_ch_dict.txt";
-    /// <summary>高精度中文识别模型（约 84MB），不随安装包分发，程序启动后自动下载到模型目录。</summary>
+    /// <summary>可选高精度中文识别模型（约 84MB），按需手动下载，不随安装包分发</summary>
     public const string ServerRecFileName = "ch_PP-OCRv5_rec_server.onnx";
+    /// <summary>可选高精度中文识别模型（PP-OCRv6 medium，约 76MB），按需手动下载，不随安装包分发。</summary>
+    public const string V6RecFileName = "PP-OCRv6_rec_medium.onnx";
+    /// <summary>v6 字典随安装包分发在 models\v6 目录（约 75KB）</summary>
+    public const string V6DictFileName = "ppocrv6_dict.txt";
 
-    // 只做下限校验（>10MB / >20KB），避免词典小改动导致误判
+    // 只做下限校验（>10MB / >80MB / >70MB / >20KB），避免词典小改动导致误判
     private const long MinRecSize = 10_000_000;
     private const long MinDictSize = 20_000;
     private const long MinServerRecSize = 80_000_000;
+    private const long MinV6RecSize = 70_000_000;
     private const string ServerRecSha256 = "e09385400eaaaef34ceff54aeb7c4f0f1fe014c27fa8b9905d4709b65746562a";
+    private const string V6RecSha256 = "eef444829dbbe18d7fea59a3f6eb75647518d2b3a9568d27c92e42940204894b";
 
     private static readonly string[] ServerRecUrls =
     {
         "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_server.onnx",
         "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_server.onnx"
+    };
+
+    private static readonly string[] V6RecUrls =
+    {
+        "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_medium.onnx",
+        "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/onnx/PP-OCRv6/rec/PP-OCRv6_rec_medium.onnx"
     };
 
     private static readonly HttpClient HttpClient = CreateHttpClient();
@@ -84,24 +105,89 @@ public sealed class OcrModelDownloadService
         return true;
     }
 
-    /// <summary>高精度中文识别模型（server）是否已下载完成</summary>
-    public bool IsServerReady()
+    /// <summary>v6 模型目录：exe 目录\models\v6</summary>
+    public static string GetV6ModelDirectory()
     {
-        var path = Path.Combine(GetModelDirectory(), ServerRecFileName);
-        return File.Exists(path) && new FileInfo(path).Length >= MinServerRecSize;
+        var dir = Path.Combine(AppContext.BaseDirectory, "models", "v6");
+        Directory.CreateDirectory(dir);
+        return dir;
     }
 
-    /// <summary>
-    /// 后台自动下载高精度中文识别模型（约 84MB）。安装包只带最小 mobile 模型，
-    /// 安装后首次启动由 App 调用本方法补齐；失败/取消后下次启动会重试，不影响 mobile 模型正常识别。
-    /// </summary>
+    /// <summary>PP-OCRv5 server 高精度模型是否已下载完成且字典存在</summary>
+    public bool IsServerReady()
+    {
+        var dir = GetModelDirectory();
+        var rec = Path.Combine(dir, ServerRecFileName);
+        return File.Exists(rec) && new FileInfo(rec).Length >= MinServerRecSize && File.Exists(Path.Combine(dir, DictFileName));
+    }
+
+    /// <summary>高精度中文识别模型（PP-OCRv6 medium）是否已下载完成且字典存在</summary>
+    public bool IsV6Ready()
+    {
+        var dir = GetV6ModelDirectory();
+        var rec = Path.Combine(dir, V6RecFileName);
+        var dict = Path.Combine(dir, V6DictFileName);
+        return File.Exists(rec) && new FileInfo(rec).Length >= MinV6RecSize && File.Exists(dict);
+    }
+
+    /// <summary>指定模型是否已完整就绪（含对应字典）</summary>
+    public bool IsReadyFor(string modelKey) => modelKey switch
+    {
+        ModelKeyV6 => IsV6Ready(),
+        ModelKeyServer => IsServerReady(),
+        _ => IsReady()
+    };
+
+    /// <summary>指定模型键对应的识别模型文件名（供设置页显示）</summary>
+    public static string GetRecFileName(string modelKey) => modelKey switch
+    {
+        ModelKeyV6 => V6RecFileName,
+        ModelKeyServer => ServerRecFileName,
+        _ => RecFileName
+    };
+
+    /// <summary>按模型键手动下载（设置页调用；移动端默认模型已随包分发，无需下载）</summary>
+    public Task DownloadModelAsync(
+        string modelKey,
+        IProgress<(int percent, string status)>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (modelKey.Equals(ModelKeyV6, StringComparison.OrdinalIgnoreCase))
+            return DownloadV6Async(progress, ct);
+        if (modelKey.Equals(ModelKeyServer, StringComparison.OrdinalIgnoreCase))
+            return DownloadServerAsync(progress, ct);
+        return DownloadAsync(progress, ct);
+    }
+
+    /// <summary>手动下载高精度中文识别模型（PP-OCRv6 medium，约 76MB）。不删除其他已安装的模型。</summary>
+    public async Task DownloadV6Async(
+        IProgress<(int percent, string status)>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (IsV6Ready())
+        {
+            progress?.Report((100, "PP-OCRv6 medium 模型已就绪"));
+            return;
+        }
+
+        var dir = GetV6ModelDirectory();
+        TryDeleteOldTempFiles(dir);
+
+        await DownloadOneAsync(
+            Path.Combine(dir, V6RecFileName), V6RecUrls, MinV6RecSize,
+            "PP-OCRv6 medium 识别模型", 0, 1, progress, ct, V6RecSha256);
+
+        progress?.Report((100, "PP-OCRv6 medium 模型下载完成"));
+    }
+
+    /// <summary>手动下载旧版高精度中文识别模型（PP-OCRv5 server，约 84MB）。不删除其他已安装的模型。</summary>
     public async Task DownloadServerAsync(
         IProgress<(int percent, string status)>? progress = null,
         CancellationToken ct = default)
     {
         if (IsServerReady())
         {
-            progress?.Report((100, "高精度中文 OCR 模型已就绪"));
+            progress?.Report((100, "PP-OCRv5 server 模型已就绪"));
             return;
         }
 
@@ -110,9 +196,9 @@ public sealed class OcrModelDownloadService
 
         await DownloadOneAsync(
             Path.Combine(dir, ServerRecFileName), ServerRecUrls, MinServerRecSize,
-            "高精度中文识别模型", 0, 1, progress, ct, ServerRecSha256);
+            "PP-OCRv5 server 识别模型", 0, 1, progress, ct, ServerRecSha256);
 
-        progress?.Report((100, "高精度中文 OCR 模型下载完成"));
+        progress?.Report((100, "PP-OCRv5 server 模型下载完成"));
     }
 
     /// <summary>

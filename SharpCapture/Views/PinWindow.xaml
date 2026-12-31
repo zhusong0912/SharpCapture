@@ -26,6 +26,7 @@
                     <MenuItem x:Name="MiCopySelectedText" Header="复制选中文字 (Ctrl+C)" Click="CopySelectedText_Click"/>
                     <MenuItem x:Name="MiCopyAllText" Header="复制全部识别文字" Click="CopyAllText_Click"/>
                     <MenuItem x:Name="MiRecognizeText" Header="识别图中文字" Click="RecognizeTextMenuItem_Click"/>
+                    <MenuItem x:Name="MiClearMarkup" Header="清除文字标注" Click="ClearMarkup_Click"/>
                     <MenuItem x:Name="MiToggleTopMost" Header="取消置顶" Click="ToggleTopMost_Click"/>
                     <Separator/>
                     <MenuItem Header="关闭贴图" Click="CloseButton_Click"/>
@@ -68,5 +69,136 @@
                 FontSize="12" FontWeight="Bold" Cursor="Hand"
                 Opacity="0.85" Click="CloseButton_Click"
                 ToolTip="关闭贴图 (Esc)"/>
+        <!-- 选中文字后弹出的浮动工具栏：复制 / 荧光笔 / 波浪线 / 直线 / 删除线 / 关闭 -->
+        <Border x:Name="SelectionToolbar" Visibility="Collapsed"
+                HorizontalAlignment="Left" VerticalAlignment="Top"
+                Background="#E61E1E1E" CornerRadius="8" Padding="4,3"
+                Panel.ZIndex="20" SnapsToDevicePixels="True">
+            <Border.Resources>
+                <Style x:Key="PinMarkupButton" TargetType="Button">
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="BorderThickness" Value="0"/>
+                    <Setter Property="Padding" Value="8,4"/>
+                    <Setter Property="FontSize" Value="12"/>
+                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="SnapsToDevicePixels" Value="True"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5"
+                                        Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Bd" Property="Background" Value="#33FFFFFF"/>
+                                    </Trigger>
+                                    <Trigger Property="IsPressed" Value="True">
+                                        <Setter TargetName="Bd" Property="Background" Value="#55FFFFFF"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Border.Resources>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="复制" Style="{StaticResource PinMarkupButton}"
+                        Click="CopySelectedText_Click" ToolTip="复制选中文字"/>
+                <Button Content="荧光笔" Style="{StaticResource PinMarkupButton}"
+                        Click="MarkupHighlight_Click" ToolTip="用荧光笔高亮选中文字"/>
+                <Button Content="波浪线" Style="{StaticResource PinMarkupButton}"
+                        Click="MarkupWavy_Click" ToolTip="给选中文字加波浪线"/>
+                <Button Content="直线" Style="{StaticResource PinMarkupButton}"
+                        Click="MarkupUnderline_Click" ToolTip="给选中文字加下划线"/>
+                <Button Style="{StaticResource PinMarkupButton}" Click="ToggleColorPalette_Click"
+                        ToolTip="先选颜色，再点标注按钮应用；对已有标注重选同种标注可改色">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="MarkupColorDot" Width="11" Height="11" Margin="0,0,5,0"
+                                 VerticalAlignment="Center" Fill="#FFFFC82A" Stroke="#80FFFFFF" StrokeThickness="1"/>
+                        <TextBlock Text="颜色" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button Content="删除线" Style="{StaticResource PinMarkupButton}"
+                        Click="MarkupStrike_Click" ToolTip="给选中文字加删除线"/>
+                <Button Content="✕" Style="{StaticResource PinMarkupButton}"
+                        Click="HideSelectionToolbar_Click" ToolTip="关闭工具栏"/>
+            </StackPanel>
+        </Border>
+        <!-- 标注颜色面板：先选颜色，再点 荧光笔 / 波浪线 / 直线 / 删除线 应用 -->
+        <Border x:Name="ColorPalette" Visibility="Collapsed"
+                HorizontalAlignment="Left" VerticalAlignment="Top"
+                Background="#E61E1E1E" CornerRadius="8" Padding="6,4"
+                Panel.ZIndex="21" SnapsToDevicePixels="True">
+            <Border.Resources>
+                <Style x:Key="ColorSwatch" TargetType="Button">
+                    <Setter Property="Width" Value="22"/>
+                    <Setter Property="Height" Value="22"/>
+                    <Setter Property="Margin" Value="2,0"/>
+                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Sw" Background="{TemplateBinding Background}"
+                                        Width="18" Height="18" CornerRadius="9"
+                                        BorderBrush="#80FFFFFF" BorderThickness="1"/>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Sw" Property="BorderBrush" Value="White"/>
+                                        <Setter TargetName="Sw" Property="BorderThickness" Value="2"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+                <Style x:Key="PaletteTextButton" TargetType="Button">
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="BorderThickness" Value="0"/>
+                    <Setter Property="Padding" Value="8,4"/>
+                    <Setter Property="FontSize" Value="12"/>
+                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5"
+                                        Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Bd" Property="Background" Value="#33FFFFFF"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Border.Resources>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource ColorSwatch}" Background="#FFFFC82A" Tag="#FFFFC82A"
+                        Click="ColorSwatch_Click" ToolTip="黄色"/>
+                <Button Style="{StaticResource ColorSwatch}" Background="#FFFB8C00" Tag="#FFFB8C00"
+                        Click="ColorSwatch_Click" ToolTip="橙色"/>
+                <Button Style="{StaticResource ColorSwatch}" Background="#FFE53935" Tag="#FFE53935"
+                        Click="ColorSwatch_Click" ToolTip="红色"/>
+                <Button Style="{StaticResource ColorSwatch}" Background="#FFEC407A" Tag="#FFEC407A"
+                        Click="ColorSwatch_Click" ToolTip="粉色"/>
+                <Button Style="{StaticResource ColorSwatch}" Background="#FF8E24AA" Tag="#FF8E24AA"
+                        Click="ColorSwatch_Click" ToolTip="紫色"/>
+                <Button Style="{StaticResource ColorSwatch}" Background="#FF1E88E5" Tag="#FF1E88E5"
+                        Click="ColorSwatch_Click" ToolTip="蓝色"/>
+                <Button Style="{StaticResource ColorSwatch}" Background="#FF00ACC1" Tag="#FF00ACC1"
+                        Click="ColorSwatch_Click" ToolTip="青色"/>
+                <Button Style="{StaticResource ColorSwatch}" Background="#FF43A047" Tag="#FF43A047"
+                        Click="ColorSwatch_Click" ToolTip="绿色"/>
+                <Button Style="{StaticResource ColorSwatch}" Background="#FF333333" Tag="#FF333333"
+                        Click="ColorSwatch_Click" ToolTip="黑色"/>
+                <Button Content="默认" Style="{StaticResource PaletteTextButton}"
+                        Click="ColorDefault_Click" ToolTip="恢复各标注的默认颜色"/>
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

@@ -45,6 +45,28 @@ public partial class PinWindow : Window
     private bool _selecting;
     private readonly DispatcherTimer _zoomIndicatorTimer;
 
+    // 文字标注（荧光笔 / 波浪线 / 直线 / 删除线）：按选中字符区间记录，可多次叠加，右键可一键清除
+    private Canvas? _markupCanvas;
+    private readonly List<TextMarkup> _markups = new();
+    private System.Windows.Media.Color? _markupColor; // 当前选用的标注颜色；null = 各标注使用默认色
+
+    private enum TextMarkupKind { Highlight, Wavy, Underline, Strikethrough }
+
+    private sealed class TextMarkup
+    {
+        public TextMarkupKind Kind { get; init; }
+        public System.Windows.Media.Color? Color { get; set; }
+        public (int Line, int StartChar, int EndChar)[] Ranges { get; init; } = Array.Empty<(int, int, int)>();
+    }
+
+    /// <summary>各标注的默认颜色：荧光笔黄、下划线/波浪线蓝、删除线红</summary>
+    private static System.Windows.Media.Color DefaultMarkupColor(TextMarkupKind kind) => kind switch
+    {
+        TextMarkupKind.Highlight => System.Windows.Media.Color.FromRgb(0xFF, 0xC8, 0x2A),
+        TextMarkupKind.Wavy or TextMarkupKind.Underline => System.Windows.Media.Color.FromRgb(0x1E, 0x88, 0xE5),
+        _ => System.Windows.Media.Color.FromRgb(0xE5, 0x39, 0x35),
+    };
+
     public PinWindow()
     {
         InitializeComponent();
@@ -142,12 +164,15 @@ public partial class PinWindow : Window
     private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ButtonState != MouseButtonState.Pressed || !_interactive) return;
-        // 点右上角按钮或文字层时不触发窗口拖动
+        // 点右上角按钮、文字层或浮动工具栏时不触发窗口拖动
         if (e.OriginalSource is DependencyObject src)
         {
-            if (IsAncestor(TopMostButton, src) || IsAncestor(CloseButton, src) || IsAncestor(TextOverlay, src))
+            if (IsAncestor(TopMostButton, src) || IsAncestor(CloseButton, src) ||
+                IsAncestor(TextOverlay, src) || IsAncestor(SelectionToolbar, src) ||
+                IsAncestor(ColorPalette, src))
                 return;
         }
+        HideSelectionToolbar();
         DragMove();
     }
 
@@ -175,6 +200,7 @@ public partial class PinWindow : Window
 
         _zoom = newZoom;
         ApplyPixelSize();
+        HideSelectionToolbar(); // 缩放后选区位置变化，收起工具栏
         ShowZoomIndicator();
     }
 
@@ -287,9 +313,13 @@ public partial class PinWindow : Window
         _hitAreas.Clear();
         _highlightRects.Clear();
         _selAnchor = _selFocus = null;
+        _markups.Clear();
+        HideSelectionToolbar();
 
+        _markupCanvas = new Canvas { IsHitTestVisible = false };
         _selectionCanvas = new Canvas { IsHitTestVisible = false };
         _hitCanvas = new Canvas { IsHitTestVisible = true };
+        TextOverlay.Children.Add(_markupCanvas);   // 最底层：文字标注（荧光笔 / 下划线 / 删除线）
         TextOverlay.Children.Add(_selectionCanvas);
         TextOverlay.Children.Add(_hitCanvas);
 
@@ -331,6 +361,8 @@ public partial class PinWindow : Window
         foreach (var hl in _highlightRects)
             if (hl.Tag is System.Drawing.Rectangle r)
                 ApplyPhysicalRect(hl, new System.Drawing.Rectangle(r.X - 1, r.Y, r.Width + 2, r.Height), sx, sy);
+        // 缩放或 DPI 变化后，按新的字符框位置重绘文字标注
+        RenderMarkups();
     }
 
     /// <summary>把鼠标 DIP 坐标换算为贴图物理像素，命中最近的字符（精确命中优先，容差 2px）。</summary>
@@ -376,6 +408,7 @@ public partial class PinWindow : Window
         var hit = HitTestChar(e.GetPosition(TextOverlay));
         if (hit == null) return;
         e.Handled = true; // 阻止冒泡触发窗口 DragMove
+        HideSelectionToolbar();
         _selAnchor = hit;
         _selFocus = hit;
         _selecting = true;
@@ -400,6 +433,8 @@ public partial class PinWindow : Window
         e.Handled = true;
         _selecting = false;
         if (TextOverlay.IsMouseCaptured) TextOverlay.ReleaseMouseCapture();
+        // 松开鼠标且选中了文字：在选区上方弹出「复制 / 荧光笔 / 波浪线 / 直线 / 删除线」浮动工具栏
+        if (HasSelection && !string.IsNullOrEmpty(GetSelectedText())) ShowSelectionToolbar();
     }
 
     private void TextOverlay_LostMouseCapture(object sender, MouseEventArgs e)
@@ -493,6 +528,287 @@ public partial class PinWindow : Window
     {
         MiCopySelectedText.IsEnabled = HasSelection && !string.IsNullOrEmpty(GetSelectedText());
         MiCopyAllText.IsEnabled = _ocrLines.Count > 0;
+        MiClearMarkup.IsEnabled = _markups.Count > 0;
+    }
+
+    // ==================== 选中文字浮动工具栏与文字标注 ====================
+
+    /// <summary>在选中文字上方（空间不足时放下方）弹出「复制 / 荧光笔 / 波浪线 / 直线 / 删除线」工具栏</summary>
+    private void ShowSelectionToolbar()
+    {
+        if (!TryGetSelectionDipBounds(out var l, out var t, out var r, out var b)) return;
+
+        SelectionToolbar.Visibility = Visibility.Visible;
+        ColorPalette.Visibility = Visibility.Collapsed;
+        SelectionToolbar.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var w = SelectionToolbar.DesiredSize.Width;
+        var h = SelectionToolbar.DesiredSize.Height;
+        var aw = ActualWidth > 0 ? ActualWidth : Width;
+        var ah = ActualHeight > 0 ? ActualHeight : Height;
+
+        var left = Math.Clamp(l + (r - l) / 2 - w / 2, 4, Math.Max(4, aw - w - 4));
+        var top = t - h - 8;
+        if (top < 4) top = Math.Min(b + 8, Math.Max(4, ah - h - 4));
+        SelectionToolbar.Margin = new Thickness(Math.Round(left), Math.Round(top), 0, 0);
+    }
+
+    private void HideSelectionToolbar()
+    {
+        SelectionToolbar.Visibility = Visibility.Collapsed;
+        ColorPalette.Visibility = Visibility.Collapsed;
+    }
+
+    private void HideSelectionToolbar_Click(object sender, RoutedEventArgs e) => HideSelectionToolbar();
+
+    /// <summary>当前选中字符的 DIP 包围盒（用于定位浮动工具栏）</summary>
+    private bool TryGetSelectionDipBounds(out double left, out double top, out double right, out double bottom)
+    {
+        left = top = right = bottom = 0;
+        var ranges = GetSelectedRanges();
+        if (ranges.Length == 0) return false;
+        var (sx, sy) = GetWindowDpiScale();
+        double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+        foreach (var (line, start, end) in ranges)
+        {
+            if (line < 0 || line >= _ocrLines.Count) continue;
+            var chars = _ocrLines[line].Chars;
+            for (var ci = start; ci <= end && ci < chars.Count; ci++)
+            {
+                var rc = chars[ci].Bounds;
+                var x0 = rc.Left * _zoom / sx;
+                var y0 = rc.Top * _zoom / sy;
+                var x1 = rc.Right * _zoom / sx;
+                var y1 = rc.Bottom * _zoom / sy;
+                if (x0 < minX) minX = x0;
+                if (y0 < minY) minY = y0;
+                if (x1 > maxX) maxX = x1;
+                if (y1 > maxY) maxY = y1;
+            }
+        }
+        if (minX == double.MaxValue) return false;
+        left = minX; top = minY; right = maxX; bottom = maxY;
+        return true;
+    }
+
+    /// <summary>对当前选中的字符区间应用一种文字标注；同类同区间再点一次即取消该标注</summary>
+    private void ApplyMarkup(TextMarkupKind kind)
+    {
+        var ranges = GetSelectedRanges();
+        if (ranges.Length == 0 || _markupCanvas == null) return;
+
+        var existing = _markups.FindIndex(m => m.Kind == kind && SameRanges(m.Ranges, ranges));
+        if (existing >= 0)
+        {
+            // 已有同种标注：颜色相同视为取消；若换了颜色则直接把该标注改成新颜色
+            if (_markups[existing].Color == _markupColor) _markups.RemoveAt(existing);
+            else _markups[existing].Color = _markupColor;
+        }
+        else
+        {
+            _markups.Add(new TextMarkup { Kind = kind, Color = _markupColor, Ranges = ranges });
+        }
+
+        RenderMarkups();
+        // 标注已落到字符框上：清掉蓝色选中高亮并收起工具栏，方便直接看到标注效果
+        _selAnchor = _selFocus = null;
+        UpdateHighlights();
+        HideSelectionToolbar();
+    }
+
+    private static bool SameRanges((int Line, int StartChar, int EndChar)[] a, (int Line, int StartChar, int EndChar)[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (var i = 0; i < a.Length; i++)
+            if (a[i] != b[i]) return false;
+        return true;
+    }
+
+    private void MarkupHighlight_Click(object sender, RoutedEventArgs e) => ApplyMarkup(TextMarkupKind.Highlight);
+    private void MarkupWavy_Click(object sender, RoutedEventArgs e) => ApplyMarkup(TextMarkupKind.Wavy);
+    private void MarkupUnderline_Click(object sender, RoutedEventArgs e) => ApplyMarkup(TextMarkupKind.Underline);
+    private void MarkupStrike_Click(object sender, RoutedEventArgs e) => ApplyMarkup(TextMarkupKind.Strikethrough);
+
+    // -------- 标注颜色选择 --------
+
+    private void ToggleColorPalette_Click(object sender, RoutedEventArgs e)
+    {
+        if (ColorPalette.Visibility == Visibility.Visible)
+        {
+            ColorPalette.Visibility = Visibility.Collapsed;
+            return;
+        }
+        ShowColorPalette();
+    }
+
+    /// <summary>把颜色面板放在浮动工具栏正上方（空间不足时放下方）</summary>
+    private void ShowColorPalette()
+    {
+        ColorPalette.Visibility = Visibility.Visible;
+        ColorPalette.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var pw = ColorPalette.DesiredSize.Width;
+        var ph = ColorPalette.DesiredSize.Height;
+        var aw = ActualWidth > 0 ? ActualWidth : Width;
+        var ah = ActualHeight > 0 ? ActualHeight : Height;
+
+        var tbLeft = SelectionToolbar.Margin.Left;
+        var tbTop = SelectionToolbar.Margin.Top;
+        var tbWidth = SelectionToolbar.ActualWidth > 0 ? SelectionToolbar.ActualWidth : SelectionToolbar.DesiredSize.Width;
+        var tbHeight = SelectionToolbar.ActualHeight > 0 ? SelectionToolbar.ActualHeight : SelectionToolbar.DesiredSize.Height;
+
+        var left = Math.Clamp(tbLeft + tbWidth / 2 - pw / 2, 4, Math.Max(4, aw - pw - 4));
+        var top = tbTop - ph - 6;
+        if (top < 4) top = Math.Min(tbTop + tbHeight + 6, Math.Max(4, ah - ph - 4));
+        ColorPalette.Margin = new Thickness(Math.Round(left), Math.Round(top), 0, 0);
+    }
+
+    private void ColorSwatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string hex)
+        {
+            try
+            {
+                if (System.Windows.Media.ColorConverter.ConvertFromString(hex) is System.Windows.Media.Color c)
+                    _markupColor = c;
+            }
+            catch
+            {
+                // 颜色字符串异常时保持当前颜色不变
+            }
+        }
+        UpdateMarkupColorDot();
+        ColorPalette.Visibility = Visibility.Collapsed;
+    }
+
+    private void ColorDefault_Click(object sender, RoutedEventArgs e)
+    {
+        _markupColor = null;
+        UpdateMarkupColorDot();
+        ColorPalette.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>工具栏上的颜色圆点反映当前选色（未选色时显示荧光笔默认黄）</summary>
+    private void UpdateMarkupColorDot()
+    {
+        var c = _markupColor ?? DefaultMarkupColor(TextMarkupKind.Highlight);
+        MarkupColorDot.Fill = new SolidColorBrush(c);
+    }
+
+    private void ClearMarkup_Click(object sender, RoutedEventArgs e)
+    {
+        if (_markups.Count == 0) return;
+        _markups.Clear();
+        RenderMarkups();
+    }
+
+    /// <summary>按字符框重绘所有文字标注：荧光笔为半透明底色，其余为下划线 / 波浪线 / 删除线</summary>
+    private void RenderMarkups()
+    {
+        if (_markupCanvas == null) return;
+        _markupCanvas.Children.Clear();
+        var (sx, sy) = GetWindowDpiScale();
+
+        foreach (var markup in _markups)
+        {
+            foreach (var (line, start, end) in markup.Ranges)
+            {
+                if (line < 0 || line >= _ocrLines.Count) continue;
+                var chars = _ocrLines[line].Chars;
+                if (chars.Count == 0 || start >= chars.Count) continue;
+                var stop = Math.Min(end, chars.Count - 1);
+                if (stop < start) continue;
+
+                // 该区间字符框的联合外接框（物理像素 → DIP）
+                int minL = int.MaxValue, minT = int.MaxValue, maxR = int.MinValue, maxB = int.MinValue;
+                for (var ci = start; ci <= stop; ci++)
+                {
+                    var rc = chars[ci].Bounds;
+                    if (rc.Left < minL) minL = rc.Left;
+                    if (rc.Top < minT) minT = rc.Top;
+                    if (rc.Right > maxR) maxR = rc.Right;
+                    if (rc.Bottom > maxB) maxB = rc.Bottom;
+                }
+                if (maxR <= minL || maxB <= minT) continue;
+
+                var x = minL * _zoom / sx;
+                var y = minT * _zoom / sy;
+                var w = (maxR - minL) * _zoom / sx;
+                var h = (maxB - minT) * _zoom / sy;
+                var thickness = Math.Max(1.5, h * 0.08);
+                // 颜色：用户选过色则用所选颜色，否则按标注类型取默认色；荧光笔用半透明底色
+                var color = markup.Color ?? DefaultMarkupColor(markup.Kind);
+                var stroke = new SolidColorBrush(color);
+                var fill = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x66, color.R, color.G, color.B));
+
+                switch (markup.Kind)
+                {
+                    case TextMarkupKind.Highlight:
+                    {
+                        var rect = new Rectangle
+                        {
+                            Fill = fill,
+                            RadiusX = 2, RadiusY = 2, IsHitTestVisible = false,
+                            Width = w + 2, Height = h + 2,
+                        };
+                        Canvas.SetLeft(rect, x - 1);
+                        Canvas.SetTop(rect, y - 1);
+                        _markupCanvas.Children.Add(rect);
+                        break;
+                    }
+                    case TextMarkupKind.Underline:
+                    {
+                        var rect = new Rectangle
+                        {
+                            Fill = stroke,
+                            IsHitTestVisible = false, Width = w, Height = thickness,
+                        };
+                        Canvas.SetLeft(rect, x);
+                        Canvas.SetTop(rect, y + h - thickness);
+                        _markupCanvas.Children.Add(rect);
+                        break;
+                    }
+                    case TextMarkupKind.Strikethrough:
+                    {
+                        var rect = new Rectangle
+                        {
+                            Fill = stroke,
+                            IsHitTestVisible = false, Width = w, Height = thickness,
+                        };
+                        Canvas.SetLeft(rect, x);
+                        Canvas.SetTop(rect, y + h / 2 - thickness / 2);
+                        _markupCanvas.Children.Add(rect);
+                        break;
+                    }
+                    case TextMarkupKind.Wavy:
+                    {
+                        // 波浪线：沿区间底部画折线正弦波，限制在字符框范围内
+                        var amp = Math.Max(0.8, h * 0.085);
+                        var baseY = y + h - amp;
+                        var step = Math.Max(3.5, h * 0.17);
+                        var geo = new StreamGeometry();
+                        using (var ctx = geo.Open())
+                        {
+                            ctx.BeginFigure(new System.Windows.Point(x, baseY), isFilled: false, isClosed: false);
+                            var up = true;
+                            for (var px = x + step; px <= x + w; px += step)
+                            {
+                                ctx.LineTo(new System.Windows.Point(px, up ? baseY - amp : baseY + amp),
+                                    isStroked: true, isSmoothJoin: false);
+                                up = !up;
+                            }
+                        }
+                        geo.Freeze();
+                        _markupCanvas.Children.Add(new Path
+                        {
+                            Data = geo,
+                            Stroke = stroke,
+                            StrokeThickness = Math.Max(1.2, thickness * 0.8),
+                            IsHitTestVisible = false,
+                        });
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     private void CopySelectedText_Click(object sender, RoutedEventArgs e)

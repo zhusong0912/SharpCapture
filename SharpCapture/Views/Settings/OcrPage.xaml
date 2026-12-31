@@ -5,12 +5,12 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="0,0,8,0">
             <TextBlock Text="文字识别（OCR）" Style="{StaticResource PageTitle}"/>
-            <TextBlock Text="截图文字识别的语言偏好与中文识别模型管理" Style="{StaticResource PageSubtitle}"/>
+            <TextBlock Text="截图文字识别的语言偏好与识别模型选择" Style="{StaticResource PageSubtitle}"/>
 
             <Border x:Name="CardOcrLang" Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Text="默认识别语言" Style="{StaticResource CardTitle}"/>
-                    <local:SettingRow Title="优先识别语言" Description="中文优先需安装下方中文模型；选英文或缺中文模型时使用内置英文识别器。">
+                    <local:SettingRow Title="优先识别语言" Description="中文优先需安装中文识别模型；选英文或缺中文模型时使用内置英文识别器。">
                         <ComboBox x:Name="CmbOcrLanguage" Width="210" Height="30" FontSize="12"
                                   SelectedValuePath="Tag" VerticalContentAlignment="Center">
                             <ComboBoxItem Content="中文（中英文混合，推荐）" Tag="ch"/>
@@ -22,29 +22,58 @@
 
             <Border x:Name="CardOcrModel" Style="{StaticResource Card}">
                 <StackPanel>
-                    <TextBlock Text="OCR 模型管理" Style="{StaticResource CardTitle}"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                        <TextBlock Text="中文 OCR 识别模型：" FontSize="14" Foreground="#FF666B72"/>
-                        <TextBlock x:Name="TxtOcrStatus" Text="检查中…" FontSize="14" FontWeight="Medium" Foreground="#FF33373D" TextWrapping="Wrap"/>
+                    <TextBlock Text="OCR 识别模型" Style="{StaticResource CardTitle}"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <TextBlock Text="本地模型：" FontSize="13" Foreground="#FF666B72" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtOcrStatus" Text="检查中…" FontSize="13" FontWeight="Medium" Foreground="#FF33373D" TextWrapping="Wrap" VerticalAlignment="Center"/>
                     </StackPanel>
-                    <TextBlock Text="OCR 模型目录" FontSize="12" Foreground="#FF888D94" Margin="0,6,0,6"/>
-                    <DockPanel Margin="0,0,0,10">
-                        <Button Content="打开目录" Style="{StaticResource SecondaryBtn}" DockPanel.Dock="Right" Height="30" Margin="8,0,0,0" Click="OpenOcrDir_Click"/>
-                        <TextBox x:Name="TxtOcrPath" Style="{StaticResource PathBox}"/>
-                    </DockPanel>
+
+                    <local:SettingRow Title="选择中文识别模型"
+                                      Description="默认使用安装包自带的最小模型。识别表格小字或形近字（如「石膏板」）不准时，下载高精度模型后切换；多个模型都在本地时可随时按需切换。">
+                        <ComboBox x:Name="CmbOcrRecModel" Width="290" Height="30" FontSize="12"
+                                  SelectedValuePath="Tag" VerticalContentAlignment="Center"
+                                  SelectionChanged="CmbOcrRecModel_SelectionChanged"/>
+                    </local:SettingRow>
+
+                    <Border Background="#FFF4F7FA" CornerRadius="6" Padding="10,8" Margin="0,2,0,12">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="当前使用的识别模型：" FontSize="13" Foreground="#FF666B72" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtActiveOcrModel" Text="检查中…" FontSize="13" FontWeight="SemiBold" Foreground="#FF33373D" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock x:Name="TxtActiveOcrModelHint" FontSize="12" Foreground="#FF888D94" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="按需下载高精度模型（不会自动下载，也不会删除已安装的其他模型）"
+                               FontSize="12" Foreground="#FF555A61" Margin="0,0,0,8"/>
+                    <WrapPanel Margin="0,0,0,10">
+                        <Button x:Name="BtnDownloadV6" Content="下载 PP-OCRv6 medium（推荐，约 76MB）"
+                                Style="{StaticResource PrimaryBtn}" Margin="0,0,10,6" Click="BtnDownloadV6_Click"/>
+                        <Button x:Name="BtnDownloadServer" Content="下载 PP-OCRv5 server（约 84MB）"
+                                Style="{StaticResource NeutralBtn}" Margin="0,0,10,6" Click="BtnDownloadServer_Click"/>
+                        <Button x:Name="BtnOcrCancel" Content="取消下载"
+                                Style="{StaticResource NeutralBtn}" Width="86" Margin="0,0,10,6"
+                                Visibility="Collapsed" Click="BtnOcrCancel_Click"/>
+                    </WrapPanel>
 
                     <StackPanel x:Name="OcrProgressPanel" Visibility="Collapsed" Margin="0,0,0,10">
                         <ProgressBar x:Name="PbOcrDownload" Height="8" Minimum="0" Maximum="100" Value="0"/>
                         <TextBlock x:Name="TxtOcrDownloadHint" FontSize="12" Foreground="#FF666B72" Margin="0,4,0,0"/>
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                        <Button x:Name="BtnOcrDownload" Content="下载中文 OCR 模型（约 16MB）" Style="{StaticResource PrimaryBtn}" Click="BtnOcrDownload_Click"/>
-                        <Button x:Name="BtnOcrCancel" Content="取消" Style="{StaticResource NeutralBtn}" Width="80" Margin="10,0,0,0" Visibility="Collapsed" Click="BtnOcrCancel_Click"/>
-                    </StackPanel>
-                    <TextBlock Text="软件自带英文识别器；未安装中文模型时中文截图会识别不出文字。安装约 16MB 的 PP-OCRv5 中文模型后可准确识别中英文。"
+                    <TextBlock Text="OCR 模型目录" FontSize="12" Foreground="#FF888D94" Margin="0,2,0,6"/>
+                    <DockPanel Margin="0,0,0,10">
+                        <Button Content="打开目录" Style="{StaticResource SecondaryBtn}" DockPanel.Dock="Right" Height="30" Margin="8,0,0,0" Click="OpenOcrDir_Click"/>
+                        <TextBox x:Name="TxtOcrPath" Style="{StaticResource PathBox}"/>
+                    </DockPanel>
+
+                    <TextBlock Text="PP-OCRv5 mobile（约 16MB）随安装包自带，开箱即用；PP-OCRv6 medium 对表格小字与形近字更准确，推荐识别不准时下载。下载完成后会自动切换并立即生效，无需重启。模型保存在程序安装目录，不会删除已下载的其他模型。"
                                FontSize="12" Foreground="#FF555A61" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                    <Button Content="查看 OCR 使用说明" Style="{StaticResource LinkBtn}" Click="OpenOcrHelp_Click"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="查看 OCR 使用说明" Style="{StaticResource LinkBtn}" Click="OpenOcrHelp_Click"/>
+                        <Button x:Name="BtnRefreshOcrModel" Content="刷新模型状态" Style="{StaticResource LinkBtn}" Margin="16,0,0,0" Click="RefreshOcrModelStatus_Click"/>
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </StackPanel>

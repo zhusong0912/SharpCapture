@@ -34,6 +34,11 @@ public sealed class UiElementCandidate
 /// </summary>
 public static class UiElementDetector
 {
+    /// <summary>单次识别的时间预算：超时即停止向下扫描并返回已有层级，避免大表格等复杂界面拖垮性能</summary>
+    private const int UiaDetectionBudgetMs = 180;
+    /// <summary>每层最多检查的子元素数量（超出则停止该层扫描）</summary>
+    private const int MaxChildrenPerLevel = 300;
+
     public static string GetLevelName(UiElementLevel level) => level switch
     {
         UiElementLevel.Window => "窗口",
@@ -97,11 +102,14 @@ public static class UiElementDetector
     /// </summary>
     public static List<UiElementCandidate> DetectAt(
         int screenX, int screenY, System.Drawing.Rectangle virtualBounds,
-        IReadOnlyList<WindowCandidate>? windows = null)
+        IReadOnlyList<WindowCandidate>? windows = null,
+        CancellationToken ct = default)
     {
         var chain = new List<UiElementCandidate>();
+        var deadlineTicks = Environment.TickCount64 + UiaDetectionBudgetMs;
         try
         {
+            if (ct.IsCancellationRequested) return chain;
             WindowCandidate? top = null;
             if (windows != null)
             {
@@ -133,13 +141,13 @@ public static class UiElementDetector
             });
 
             // 主路径：UI Automation 沿窗口向下匹配包含鼠标点的子元素
-            var uia = CollectUiaChain(top.Hwnd, screenX, screenY, windowBounds);
+            var uia = CollectUiaChain(top.Hwnd, screenX, screenY, windowBounds, ct, deadlineTicks);
             if (uia.Count > 0)
                 MergeUiaChain(chain, uia, windowBounds, virtualBounds);
 
             // 回退：传统 Win32 子窗口（UIA 无结果时）
-            if (chain.Count <= 1)
-                CollectWin32Chain(top.Hwnd, screenX, screenY, chain, windowBounds, virtualBounds);
+            if (chain.Count <= 1 && !ct.IsCancellationRequested)
+                CollectWin32Chain(top.Hwnd, screenX, screenY, chain, windowBounds, virtualBounds, ct, deadlineTicks);
         }
         catch
         {
@@ -150,8 +158,15 @@ public static class UiElementDetector
 
     // ==================== UIA 采集 ====================
 
+    /// <summary>
+    /// 沿 UIA 树向下查找包含鼠标点的子元素。
+    /// 关键：用 TreeWalker 逐个遍历子元素（而不是 FindAll 一次性物化全部子元素），
+    /// 并限制每层扫描数量与总时间预算；遇到表格/列表/树等大容器时不再继续枚举其子项，
+    /// 防止「11767 条记录的表格」之类界面一次性枚举上万行导致程序未响应。
+    /// </summary>
     private static List<RawElement> CollectUiaChain(
-        IntPtr hwnd, int screenX, int screenY, System.Drawing.Rectangle windowBounds)
+        IntPtr hwnd, int screenX, int screenY, System.Drawing.Rectangle windowBounds,
+        CancellationToken ct, long deadlineTicks)
     {
         var result = new List<RawElement>();
         AutomationElement? root;
@@ -159,43 +174,69 @@ public static class UiElementDetector
         catch { return result; }
         if (root == null) return result;
 
+        var walker = TreeWalker.ControlViewWalker;
         var current = root;
         var guard = 0;
-        while (guard++ < 24)
+        while (guard++ < 12)
         {
-            AutomationElementCollection children;
-            try { children = current.FindAll(TreeScope.Children, Condition.TrueCondition); }
-            catch { break; }
-            if (children == null || children.Count == 0) break;
+            if (ct.IsCancellationRequested || Environment.TickCount64 > deadlineTicks) break;
 
             AutomationElement? next = null;
             var bestArea = long.MaxValue;
             var bestRect = System.Drawing.Rectangle.Empty;
-            for (var i = 0; i < children.Count; i++)
+
+            AutomationElement? child;
+            try { child = walker.GetFirstChild(current); }
+            catch { break; }
+
+            var scanned = 0;
+            while (child != null && scanned < MaxChildrenPerLevel)
             {
-                AutomationElement child;
-                try { child = children[i]; } catch { continue; }
-                if (child == null) continue;
-                try { if (child.Current.IsOffscreen) continue; } catch { continue; }
-                if (!TryGetBounds(child, out var r)) continue;
-                if (screenX < r.Left || screenX >= r.Right || screenY < r.Top || screenY >= r.Bottom) continue;
-                var area = (long)r.Width * r.Height;
-                if (area < bestArea)
+                if (ct.IsCancellationRequested || Environment.TickCount64 > deadlineTicks) break;
+                scanned++;
+
+                AutomationElement? nextSibling = null;
+                try { nextSibling = walker.GetNextSibling(child); }
+                catch { nextSibling = null; }
+
+                try
                 {
-                    bestArea = area;
-                    next = child;
-                    bestRect = r;
+                    var offscreen = false;
+                    try { offscreen = child.Current.IsOffscreen; } catch { offscreen = true; }
+                    if (!offscreen && TryGetBounds(child, out var r) &&
+                        screenX >= r.Left && screenX < r.Right && screenY >= r.Top && screenY < r.Bottom)
+                    {
+                        var area = (long)r.Width * r.Height;
+                        if (area < bestArea)
+                        {
+                            bestArea = area;
+                            next = child;
+                            bestRect = r;
+                        }
+                    }
                 }
+                catch
+                {
+                    // 单个子元素读取失败不影响后续
+                }
+                child = nextSibling;
             }
+
             if (next == null || bestRect.Width <= 0 || bestRect.Height <= 0) break;
             if (bestRect == windowBounds) break; // 与窗口本身同大小，不再重复
 
+            var typeId = TryGetControlTypeId(next);
             result.Add(new RawElement
             {
                 Bounds = bestRect,
-                ControlTypeId = TryGetControlTypeId(next),
+                ControlTypeId = typeId,
                 Name = TryGetName(next)
             });
+
+            // 表格 / 列表 / 树等大容器：本身已作为候选层级，不再继续展开其成千上万的子项
+            if (typeId == CtDataGrid || typeId == CtTable || typeId == CtList || typeId == CtTree)
+                break;
+
             current = next;
         }
         return result;
@@ -351,13 +392,15 @@ public static class UiElementDetector
 
     private static void CollectWin32Chain(
         IntPtr hwnd, int screenX, int screenY, List<UiElementCandidate> chain,
-        System.Drawing.Rectangle windowBounds, System.Drawing.Rectangle virtualBounds)
+        System.Drawing.Rectangle windowBounds, System.Drawing.Rectangle virtualBounds,
+        CancellationToken ct, long deadlineTicks)
     {
         var rects = new List<(System.Drawing.Rectangle Rect, string Name)>();
         try
         {
             EnumChildWindows(hwnd, (child, _) =>
             {
+                if (ct.IsCancellationRequested || Environment.TickCount64 > deadlineTicks) return false;
                 try
                 {
                     if (!IsWindowVisible(child)) return true;

@@ -128,6 +128,11 @@ public partial class CaptureOverlayWindow : Window
     private System.Windows.Point _pendingElementQueryDip;
     private bool _hasPendingElementQuery;
     private System.Windows.Threading.DispatcherTimer? _elementHoverTimer;
+    private bool _elementDetectionRunning;      // 同一时间只允许一个后台识别任务在跑
+    private int _elementDetectionGeneration;    // 结果代次：丢弃过期的异步识别结果
+    private System.Threading.CancellationTokenSource? _elementDetectionCts;
+    private long _smartTimeoutCooldownUntil;    // 复杂界面超时后的冷却截止时间
+    private IntPtr _smartTimeoutHwnd;           // 触发超时的窗口句柄
     private bool _editSelectionResizing; // Editing 阶段正在拖选区 8 个控制点调整裁剪范围
     private System.Windows.Point _textTargetDip;
     // 文字标注：独立字号（DIP）、工具栏与小工具栏颜色高亮同步
@@ -178,7 +183,7 @@ public partial class CaptureOverlayWindow : Window
             _elementHoverTimer!.Stop();
             if (!_hasPendingElementQuery) return;
             _hasPendingElementQuery = false;
-            UpdateSmartElementHoverCore(_pendingElementQueryDip);
+            RequestSmartElementDetection(_pendingElementQueryDip);
         };
     }
 
@@ -261,6 +266,7 @@ public partial class CaptureOverlayWindow : Window
         WindowHighlight.Visibility = Visibility.Collapsed;
         WindowHighlightTip.Visibility = Visibility.Collapsed;
         StopSmartElementHoverTimer();
+        CancelSmartElementDetection();
         ElementHighlight.Visibility = Visibility.Collapsed;
         ElementSizeTip.Visibility = Visibility.Collapsed;
         LevelBreadcrumb.Visibility = Visibility.Collapsed;
@@ -323,11 +329,14 @@ public partial class CaptureOverlayWindow : Window
 
         // Selecting：记录按下的位置，同时刷新悬停窗口（鼠标没动直接点击也能命中窗口）
         UpdateWindowHover(p);
-        // 立即识别一次 UI 元素（即使防抖定时器尚未触发），记录按下的元素供单击选中
+        // 只在当前鼠标点已有识别结果时记录按下的 UI 元素；不在点击时同步跑 UIA，
+        // 避免对大表格等复杂界面强制枚举导致界面卡死。没有结果时退回整窗选择。
         StopSmartElementHoverTimer();
-        UpdateSmartElementHoverCore(p, force: true);
-        _pressedElement = _elementChain.Count >= 2 && _elementIndex >= 0 && _elementIndex < _elementChain.Count
-            ? _elementChain[_elementIndex] : null;
+        var physNow = DipToPhysicalPoint(p);
+        var chainMatchesPoint = _elementChain.Count >= 2 &&
+            physNow.X == _elementQueryX && physNow.Y == _elementQueryY &&
+            _elementIndex >= 0 && _elementIndex < _elementChain.Count;
+        _pressedElement = chainMatchesPoint ? _elementChain[_elementIndex] : null;
         StartSelectionDrag(p);
     }
 
@@ -556,6 +565,7 @@ public partial class CaptureOverlayWindow : Window
         WindowHighlight.Visibility = Visibility.Collapsed;
         WindowHighlightTip.Visibility = Visibility.Collapsed;
         StopSmartElementHoverTimer();
+        CancelSmartElementDetection();
         _pressedElement = null;
         _elementChain = new List<UiElementCandidate>();
         _elementIndex = -1;
@@ -1111,13 +1121,14 @@ public partial class CaptureOverlayWindow : Window
         if (IsAncestor(ToolBar, e.OriginalSource as DependencyObject)) return;
         e.Handled = true;
 
-        // 若当前点尚未完成智能元素识别（防抖未触发 / 鼠标刚移动），先即时识别一次
+        // 若当前点尚未完成智能元素识别（防抖未触发 / 鼠标刚移动），异步发起识别；
+        // 本次滚轮先按已有结果 / 重叠窗口处理，绝不阻塞 UI 线程
         var dip = Mouse.GetPosition(this);
         var phys = DipToPhysicalPoint(dip);
         if (_elementChain.Count == 0 || phys.X != _elementQueryX || phys.Y != _elementQueryY)
         {
             StopSmartElementHoverTimer();
-            UpdateSmartElementHoverCore(dip, force: true);
+            RequestSmartElementDetection(dip);
         }
 
         // 滚轮 ↑ 上一级（父层级），↓ 下一级（子层级）；没有元素层级链时退回切换重叠窗口
@@ -1135,7 +1146,7 @@ public partial class CaptureOverlayWindow : Window
         _hasPendingElementQuery = true;
         if (_elementHoverTimer == null)
         {
-            UpdateSmartElementHoverCore(dip);
+            RequestSmartElementDetection(dip);
             return;
         }
         _elementHoverTimer.Stop();
@@ -1148,32 +1159,103 @@ public partial class CaptureOverlayWindow : Window
         _elementHoverTimer?.Stop();
     }
 
-    /// <summary>在指定点识别 UI 元素层级（窗口 → 主区域 → 内容区 → 卡片 → 图表/元素）并更新高亮与面包屑</summary>
-    private void UpdateSmartElementHoverCore(System.Windows.Point dip, bool force = false)
+    /// <summary>
+    /// 发起一次异步 UI 元素识别（防抖后/滚轮时调用）。
+    /// 绝不在 UI 线程同步查询 UIA：大表格等复杂界面 UIA 枚举可能耗时数秒，同步调用会导致程序未响应。
+    /// </summary>
+    private void RequestSmartElementDetection(System.Windows.Point dip)
     {
-        if (_stage != Stage.Selecting)
-        {
-            HideSmartElementVisual(restoreWindowHover: false);
-            return;
-        }
+        if (_stage != Stage.Selecting || _isSelecting) return;
+
         var phys = DipToPhysicalPoint(dip);
-        if (!force && phys.X == _elementQueryX && phys.Y == _elementQueryY)
+        if (_elementChain.Count > 0 && phys.X == _elementQueryX && phys.Y == _elementQueryY)
         {
             ApplySmartElementVisual();
             return;
         }
-        _elementQueryX = phys.X;
-        _elementQueryY = phys.Y;
+
+        // 最近在同一窗口上识别超时过：冷却期内只用窗口级选择，避免对大表格持续反复查询
+        var topHwnd = _hoverCandidates.Count > 0 ? _hoverCandidates[0].Hwnd : IntPtr.Zero;
+        if (topHwnd != IntPtr.Zero && topHwnd == _smartTimeoutHwnd &&
+            Environment.TickCount64 < _smartTimeoutCooldownUntil)
+        {
+            if (_elementChain.Count > 0 || _elementIndex >= 0)
+            {
+                _elementChain = new List<UiElementCandidate>();
+                _elementIndex = -1;
+                _elementQueryX = phys.X;
+                _elementQueryY = phys.Y;
+                ApplySmartElementVisual();
+            }
+            return;
+        }
+
+        if (_elementDetectionRunning)
+        {
+            // 同一时间只跑一个后台任务；期间鼠标再移动只记下最新点，任务结束后接着识别
+            _pendingElementQueryDip = dip;
+            _hasPendingElementQuery = true;
+            return;
+        }
+        _ = RunSmartElementDetectionAsync(dip);
+    }
+
+    /// <summary>后台执行 UIA 识别，带超时丢弃与代次校验，结果回 UI 线程后更新高亮</summary>
+    private async Task RunSmartElementDetectionAsync(System.Windows.Point dip)
+    {
+        if (_stage != Stage.Selecting || _isSelecting) return;
+
+        var phys = DipToPhysicalPoint(dip);
+        var boundsSnapshot = _physicalBounds;
+        var candidatesSnapshot = _hoverCandidates.Count > 0
+            ? new List<WindowCandidate>(_hoverCandidates)
+            : null;
+        var topHwnd = candidatesSnapshot is { Count: > 0 } ? candidatesSnapshot[0].Hwnd : IntPtr.Zero;
+
+        var generation = ++_elementDetectionGeneration;
+        _elementDetectionRunning = true;
+        var cts = new System.Threading.CancellationTokenSource();
+        _elementDetectionCts = cts;
 
         List<UiElementCandidate> chain;
+        var timedOut = false;
         try
         {
-            var candidates = _hoverCandidates.Count > 0 ? _hoverCandidates : null;
-            chain = UiElementDetector.DetectAt(phys.X, phys.Y, _physicalBounds, candidates);
+            var task = Task.Run(
+                () => UiElementDetector.DetectAt(phys.X, phys.Y, boundsSnapshot, candidatesSnapshot, cts.Token),
+                cts.Token);
+            var finished = await Task.WhenAny(task, Task.Delay(220));
+            if (finished != task)
+            {
+                // 检测超过时间预算：取消并忽略结果，回退窗口级选择；后台任务会在下一个循环检查处自行退出
+                timedOut = true;
+                try { cts.Cancel(); } catch { /* ignore */ }
+                _ = task.ContinueWith(t => { _ = t.Exception; }, TaskScheduler.Default);
+                chain = new List<UiElementCandidate>();
+            }
+            else
+            {
+                chain = await task;
+            }
         }
         catch
         {
             chain = new List<UiElementCandidate>();
+        }
+
+        // 结果已过期（开始拖拽/切换阶段/发起了更新的识别）：直接丢弃，不碰运行标志与界面
+        if (generation != _elementDetectionGeneration || _stage != Stage.Selecting || _isSelecting)
+            return;
+
+        _elementDetectionRunning = false;
+        _elementQueryX = phys.X;
+        _elementQueryY = phys.Y;
+
+        if (timedOut)
+        {
+            // 同类复杂界面（如大表格）可能超过预算：记录冷却，短时间内不再反复深度识别
+            _smartTimeoutHwnd = topHwnd;
+            _smartTimeoutCooldownUntil = Environment.TickCount64 + 1200;
         }
 
         if (!ChainsEqual(chain, _elementChain))
@@ -1183,6 +1265,25 @@ public partial class CaptureOverlayWindow : Window
             _elementIndex = chain.Count >= 2 ? chain.Count - 1 : -1;
         }
         ApplySmartElementVisual();
+
+        // 若检测过程中鼠标又移动过，接着识别最新的待处理点
+        if (_hasPendingElementQuery && _stage == Stage.Selecting && !_isSelecting)
+        {
+            var pending = _pendingElementQueryDip;
+            _hasPendingElementQuery = false;
+            var pendingPhys = DipToPhysicalPoint(pending);
+            if (pendingPhys.X != _elementQueryX || pendingPhys.Y != _elementQueryY)
+                RequestSmartElementDetection(pending);
+        }
+    }
+
+    /// <summary>取消进行中的异步识别并作废其结果（开始拖拽 / 进入调整 / 回到初选时调用）</summary>
+    private void CancelSmartElementDetection()
+    {
+        _elementDetectionGeneration++;
+        _elementDetectionRunning = false;
+        _hasPendingElementQuery = false;
+        try { _elementDetectionCts?.Cancel(); } catch { /* ignore */ }
     }
 
     private static bool ChainsEqual(List<UiElementCandidate> a, List<UiElementCandidate> b)
@@ -1296,6 +1397,7 @@ public partial class CaptureOverlayWindow : Window
     private void ResetSelectionToSelecting()
     {
         StopSmartElementHoverTimer();
+        CancelSmartElementDetection();
         _stage = Stage.Selecting;
         _dragMode = DragMode.None;
         _isSelecting = false;

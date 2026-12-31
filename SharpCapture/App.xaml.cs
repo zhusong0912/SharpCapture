@@ -105,27 +105,37 @@ public partial class App : System.Windows.Application
         // 10. 后台静默上报匿名启动计数（每天最多一次，可在设置页关闭）
         _ = ReportUsageStatsAsync();
 
-        // 11. 后台自动下载高精度中文 OCR 模型（安装包只带最小 mobile 模型，下载完成后优先使用 server 模型）
-        _ = DownloadEnhancedOcrModelAsync();
     }
 
-    /// <summary>
-    /// 安装/首次启动后自动下载高精度中文 OCR 模型（约 84MB）。
-    /// 默认使用随安装包分发的 mobile 模型正常识别；下载成功后释放旧 OCR 引擎，
-    /// 下次识别/贴图自动切换到 server 模型。失败或离线时静默忽略，下次启动重试。
-    /// </summary>
-    private async Task DownloadEnhancedOcrModelAsync()
+    /// <summary>OCR 模型状态变化（引擎释放/切换等），设置页据此实时刷新显示</summary>
+    public event Action? OcrModelStateChanged;
+
+    private void NotifyOcrModelStateChanged()
     {
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(8));
-            var svc = new OcrModelDownloadService();
-            if (svc.IsServerReady()) return;
-            await svc.DownloadServerAsync();
-            if (!svc.IsServerReady()) return;
-            await Dispatcher.InvokeAsync(InvalidateWorkflow);
-        }
-        catch { /* 后台下载失败静默忽略，不影响 mobile 模型使用 */ }
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null || dispatcher.CheckAccess())
+            OcrModelStateChanged?.Invoke();
+        else
+            dispatcher.BeginInvoke(new Action(() => OcrModelStateChanged?.Invoke()));
+    }
+
+    /// <summary>供设置页查询：当前实际使用/即将使用的 OCR 识别模型与各模型是否已下载</summary>
+    public OcrModelStatus GetOcrModelStatus()
+    {
+        var lang = _config?.OcrLanguage ?? "ch";
+        var recModel = _config?.OcrRecModel ?? OcrModelDownloadService.ModelKeyMobile;
+        // 若 OCR 引擎已加载，取实际加载的模型；否则按用户选择与磁盘文件推断下一次识别会加载的模型
+        var activeFile = _workflow?.ActiveOcrModelFileName;
+        var isLoaded = activeFile != null;
+        var resolved = activeFile ?? OcrService.ResolveRecModelFileName(lang, recModel);
+        var svc = new OcrModelDownloadService();
+        return new OcrModelStatus(
+            DisplayName: OcrService.GetModelDisplayName(resolved),
+            FileName: resolved,
+            IsLoaded: isLoaded,
+            V6Downloaded: svc.IsV6Ready(),
+            ServerDownloaded: svc.IsServerReady(),
+            IsChineseLanguage: lang.Equals("ch", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>延迟几秒上报最小化匿名统计，失败静默忽略，不影响启动与使用</summary>
@@ -824,7 +834,9 @@ public partial class App : System.Windows.Application
 
     private TranslateWorkflow GetWorkflow()
     {
-        return _workflow ??= new TranslateWorkflow(_config?.OcrLanguage ?? "ch");
+        return _workflow ??= new TranslateWorkflow(
+            _config?.OcrLanguage ?? "ch",
+            _config?.OcrRecModel ?? OcrModelDownloadService.ModelKeyMobile);
     }
 
     /// <summary>供贴图窗识别图中文字并叠加可选文本层（与翻译共用同一个 OCR 实例与锁）</summary>
@@ -882,6 +894,7 @@ public partial class App : System.Windows.Application
         var old = _workflow;
         _workflow = null;
         _ = old.DisposeAsync();
+        NotifyOcrModelStateChanged();
     }
 
     /// <summary>打开设置窗口。onSaved 回调在用户保存时重新注册热键，即时生效。</summary>
@@ -1046,3 +1059,12 @@ public partial class App : System.Windows.Application
         base.OnExit(e);
     }
 }
+
+/// <summary>OCR 模型状态快照，供设置页展示当前使用的识别模型与各模型下载状态</summary>
+public sealed record OcrModelStatus(
+    string DisplayName,
+    string FileName,
+    bool IsLoaded,
+    bool V6Downloaded,
+    bool ServerDownloaded,
+    bool IsChineseLanguage);

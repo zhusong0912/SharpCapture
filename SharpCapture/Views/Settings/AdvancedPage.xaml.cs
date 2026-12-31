@@ -124,6 +124,7 @@ public partial class AdvancedPage : SettingsPageBase
         current.UpdateDownloadSource = d.UpdateDownloadSource;
         current.TranslateEngine = d.TranslateEngine;
         current.OcrLanguage = d.OcrLanguage;
+        current.OcrRecModel = d.OcrRecModel;
         current.Hotkeys = d.Hotkeys.Select(h => new HotkeyConfig(h.Action, h.Modifiers, h.Key, h.Display)).ToList();
         current.EngineEnabled = new Dictionary<string, bool>(d.EngineEnabled, StringComparer.OrdinalIgnoreCase);
         current.Online = new OnlineTranslateConfig();

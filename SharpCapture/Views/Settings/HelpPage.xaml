@@ -95,6 +95,9 @@
                         <TextBlock Style="{StaticResource CardDesc}">
                             截图工具栏点「贴图」（图钉图标）可把当前图片钉在屏幕最前面，方便对照抄写或核对数据。贴图上按住可拖动位置，滚轮可缩放大小并在底部显示当前缩放百分比；贴图会自动识别图中文字，拖选文字后按 Ctrl+C 或右键「复制选中文字」即可复制。右键菜单可置顶/关闭，在「常规 → 贴图」可设默认透明度。
                         </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            <Run FontWeight="SemiBold" Text="文字标注："/>拖选贴图上的文字后，选区上方会弹出浮动工具栏，可一键「复制」或给文字加「荧光笔」高亮、「波浪线」「直线」下划线、「删除线」；对同一段文字再次点同一种标注可取消。标注按文字范围记录、可多次叠加，缩放贴图后仍贴合文字；右键菜单「清除文字标注」可一键清空；点工具栏右侧「✕」可关闭工具栏。
+                        </TextBlock>
                     </StackPanel>
                 </Border>
 
@@ -102,10 +105,10 @@
                     <StackPanel>
                         <TextBlock Text="5. 文字识别（OCR）" Style="{StaticResource CardTitle}"/>
                         <TextBlock Style="{StaticResource CardDesc}">
-                            截屏翻译要先把图里的文字「读」出来再翻译。软件自带英文/数字识别器（无需下载）；识别中文需下载约 16MB 的 PP-OCRv5 中文识别模型，安装后可准确识别中英文截图。
+                            截屏翻译要先把图里的文字「读」出来再翻译。软件自带英文/数字识别器（无需下载）；安装包默认带约 16MB 的 PP-OCRv5 mobile 中文识别模型，开箱即用，程序不会自动下载额外模型。
                         </TextBlock>
                         <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
-                            未安装中文模型时，中文截图可能识别为空或乱码——这不是故障，到「文字识别（OCR）」页点「下载中文 OCR 模型」即可。识别结果窗支持全选、复制、朗读与翻译。
+                            如果表格小字或形近字（如「石膏板」）识别不准，到「文字识别（OCR）」页点击下载 PP-OCRv6 medium（推荐，约 76MB）或 PP-OCRv5 server（约 84MB），下载完成后自动切换并立即生效。多个模型都在本地时，可在「选择中文识别模型」下拉框中随时切换；页面同时显示「当前使用的识别模型」。识别结果窗支持全选、复制、朗读与翻译。
                         </TextBlock>
                     </StackPanel>
                 </Border>
@@ -181,7 +184,7 @@
                             <Run FontWeight="SemiBold" Text="划词翻译取不到文字？"/>部分软件（如某些 PDF 阅读器、游戏或受保护窗口）不暴露选中文字；请改用「截图翻译」框选文字区域，或改用输入翻译。
                         </TextBlock>
                         <TextBlock Style="{StaticResource CardDesc}" Margin="0,0,0,6">
-                            <Run FontWeight="SemiBold" Text="中文截图识别不出来？"/>通常是还没安装中文 OCR 模型（软件只自带英文识别器）。到「文字识别（OCR）」页下载中文模型（约 16MB）后再试。
+                            <Run FontWeight="SemiBold" Text="表格小字 / 形近字识别不准？"/>默认最小模型（PP-OCRv5 mobile）追求体积与速度，对「石膏板」这类形近字可能误判。到「文字识别（OCR）」页手动下载 PP-OCRv6 medium（约 76MB）后会自动切换，识别更准；已安装的 3 个模型可随时切换。
                         </TextBlock>
                         <TextBlock Style="{StaticResource CardDesc}" Margin="0,0,0,6">
                             <Run FontWeight="SemiBold" Text="模型下载慢或失败？"/>模型会从镜像站拉取，网络波动时多试几次，或到 HuggingFace 镜像（hf-mirror.com）/魔搭手动下载 .gguf 后用「选择本地模型…」导入。

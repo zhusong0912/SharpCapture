@@ -40,6 +40,10 @@ public sealed class AppConfig
     // ===== 翻译 =====
     public string TranslateEngine { get; set; } = "QwenGguf";
     public string OcrLanguage { get; set; } = "ch";
+
+    /// <summary>中文 OCR 识别模型偏好：mobile（默认最小模型）/ server（v5 server）/ v6（v6 medium）。
+    /// 旧配置文件没有该字段时保持默认值 mobile，随包自带即可用。</summary>
+    public string OcrRecModel { get; set; } = "mobile";
     public List<HotkeyConfig> Hotkeys { get; set; } = new();
 
     /// <summary>各翻译引擎开关；没记录过则默认开启（兼容旧配置）</summary>
