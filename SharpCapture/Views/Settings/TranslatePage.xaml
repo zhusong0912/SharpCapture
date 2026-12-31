@@ -35,6 +35,43 @@
                 </StackPanel>
             </Border>
 
+            <Border x:Name="CardGlossary" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="术语表" Style="{StaticResource CardTitle}"/>
+                    <TextBlock Text="配置后，本地模型与自定义 OpenAI 接口翻译时会严格按指定译法输出（如 SharpCapture → 锐截）。同名词条以第一条为准。"
+                               FontSize="12" Foreground="#FF9AA0A8" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <CheckBox x:Name="ChkGlossaryEnabled" Content="启用术语表" Margin="0,0,0,8"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBox x:Name="TxtGlossarySource" Style="{StaticResource InputBox}" Width="150" ToolTip="源词，例如 SharpCapture"/>
+                        <TextBlock Text="→" Margin="8,0" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtGlossaryTarget" Style="{StaticResource InputBox}" Width="150" ToolTip="指定译法，例如 锐截"/>
+                        <Button Content="添加" Style="{StaticResource SecondaryBtn}" Margin="8,0,0,0" Click="AddGlossary_Click"/>
+                    </StackPanel>
+                    <ListBox x:Name="GlossaryList" Height="140" BorderBrush="#FFE3E5E9" BorderThickness="1" Background="White" DisplayMemberPath="DisplayText"/>
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button Content="删除选中" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,6" Click="RemoveGlossary_Click"/>
+                        <Button Content="导入 CSV…" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,6" Click="ImportGlossary_Click"/>
+                        <Button Content="导出 CSV…" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,6" Click="ExportGlossary_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="CardHistory" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="历史记录" Style="{StaticResource CardTitle}"/>
+                    <local:SettingRow Title="保存翻译与识别历史" Description="记录翻译原文/译文与 OCR 识别结果，供翻译窗「历史」按钮回看、收藏与重译。">
+                        <CheckBox x:Name="ChkSaveHistory" Style="{StaticResource ToggleSwitch}"/>
+                    </local:SettingRow>
+                    <local:SettingRow Title="历史上限（条）" Description="超出后自动淘汰最旧的未收藏记录，范围 20～5000。">
+                        <TextBox x:Name="TxtHistoryMaxCount" Style="{StaticResource InputBox}" Width="120"/>
+                    </local:SettingRow>
+                    <WrapPanel>
+                        <Button Content="打开历史记录页…" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="OpenHistory_Click"/>
+                        <Button Content="清空历史（保留收藏）" Style="{StaticResource DangerBtn}" Click="ClearHistory_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Text="快捷入口" Style="{StaticResource CardTitle}"/>

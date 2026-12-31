@@ -43,6 +43,50 @@
                 </StackPanel>
             </Border>
 
+            <Border x:Name="CardRegions" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="固定区域截图" Style="{StaticResource CardTitle}"/>
+                    <TextBlock Text="截图调整阶段按 P 可把当前选区保存为固定区域；之后可从托盘「固定区域截图」一键截取。这里可管理已保存的区域。"
+                               FontSize="12" Foreground="#FF9AA0A8" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <ListBox x:Name="RegionsList" Height="110" BorderBrush="#FFE3E5E9" BorderThickness="1" Background="White" DisplayMemberPath="DisplayText"/>
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button Content="删除选中区域" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,6" Click="DeleteRegion_Click"/>
+                        <Button Content="清空全部区域" Style="{StaticResource DangerBtn}" Margin="0,0,8,6" Click="ClearRegions_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="CardCaptureHistory" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="最近截图" Style="{StaticResource CardTitle}"/>
+                    <local:SettingRow Title="保存最近截图" Description="每次截图（复制/保存/贴图/翻译/识别）都会存一份到历史目录，可在托盘「最近截图」中重新复制、贴图或识别文字。">
+                        <CheckBox x:Name="ChkSaveCaptureHistory" Style="{StaticResource ToggleSwitch}"/>
+                    </local:SettingRow>
+                    <local:SettingRow Title="保留张数" Description="超出后自动删除最旧的截图文件，范围 5～500。">
+                        <TextBox x:Name="TxtCaptureHistoryMax" Style="{StaticResource InputBox}" Width="120"/>
+                    </local:SettingRow>
+                    <WrapPanel>
+                        <Button Content="打开历史目录" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="OpenCaptureHistory_Click"/>
+                        <Button Content="清空最近截图" Style="{StaticResource DangerBtn}" Click="ClearCaptureHistory_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="CardPortable" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="便携模式与系统集成" Style="{StaticResource CardTitle}"/>
+                    <local:SettingRow Title="便携模式" Description="在程序目录创建 portable.flag 后，配置/历史/截图缓存都写到程序目录（适合 U 盘或免安装）；切换后需重启生效。">
+                        <TextBlock x:Name="TxtPortableStatus" Text="" VerticalAlignment="Center" Foreground="#FF555A61"/>
+                    </local:SettingRow>
+                    <WrapPanel Margin="0,0,0,8">
+                        <Button x:Name="BtnPortable" Content="启用便携模式" Style="{StaticResource SecondaryBtn}" Click="TogglePortable_Click"/>
+                    </WrapPanel>
+                    <local:SettingRow Title="注册 sharpcapture:// URL 协议" Description="注册到当前用户（无需管理员），之后可在浏览器或脚本里用 sharpcapture://capture 等链接触发截图/翻译/识别。">
+                        <CheckBox x:Name="ChkUrlProtocol" Style="{StaticResource ToggleSwitch}"/>
+                    </local:SettingRow>
+                </StackPanel>
+            </Border>
+
             <Border x:Name="CardDiag" Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Text="诊断与重置" Style="{StaticResource CardTitle}"/>

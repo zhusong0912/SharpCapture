@@ -149,10 +149,12 @@ public sealed class QwenGgufEngine : ITranslateEngine
 
         var sourceLang = LanguageCatalog.PromptName(sourceCode);
         var targetLang = LanguageCatalog.PromptName(targetCode);
+        // 术语表（P0-2）：把用户配置的术语注入 system prompt，本地模型严格按指定译法输出
+        var glossaryHint = (AppState.Config?.Translate ?? _config)?.BuildGlossaryHint() ?? string.Empty;
 
         var systemPrompt =
             "你是一个专业翻译引擎。只输出译文，不要解释、不要加引号、不要输出原文。" +
-            $"把下面的{sourceLang}文本翻译成{targetLang}，保持原意和语气。";
+            $"把下面的{sourceLang}文本翻译成{targetLang}，保持原意和语气。" + glossaryHint;
 
         await _translateLock.WaitAsync(ct);
         try

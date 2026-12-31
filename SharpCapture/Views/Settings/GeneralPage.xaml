@@ -38,6 +38,46 @@
                             <TextBlock x:Name="TxtOpacityValue" Text="90%" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#FF666B72"/>
                         </StackPanel>
                     </local:SettingRow>
+                    <local:SettingRow x:Name="RowPinClickThrough" Title="贴图默认点击穿透" Description="开启后贴图不拦截鼠标点击，按住 Ctrl 可临时恢复拖动、缩放与关闭等交互。">
+                        <CheckBox x:Name="ChkPinClickThrough" Style="{StaticResource ToggleSwitch}"/>
+                    </local:SettingRow>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="CardCapture" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="截图输出" Style="{StaticResource CardTitle}"/>
+                    <local:SettingRow x:Name="RowSaveFormat" Title="保存格式" Description="另存为截图与长截图时使用的图片格式；切换后扩展名与真实编码保持一致。">
+                        <ComboBox x:Name="CmbSaveFormat" Width="180" Height="30" FontSize="12" VerticalContentAlignment="Center">
+                            <ComboBoxItem Content="PNG（无损，默认）" Tag="png"/>
+                            <ComboBoxItem Content="JPG（体积小）" Tag="jpg"/>
+                            <ComboBoxItem Content="BMP（兼容旧工具）" Tag="bmp"/>
+                        </ComboBox>
+                    </local:SettingRow>
+                    <local:SettingRow x:Name="RowJpegQuality" Title="JPG 质量" Description="60～100，数值越大越清晰、体积也越大；仅 JPG 格式生效。">
+                        <TextBox x:Name="TxtJpegQuality" Style="{StaticResource InputBox}" Width="120"/>
+                    </local:SettingRow>
+                    <local:SettingRow x:Name="RowDefaultAction" Title="截图默认动作" Description="按 Enter 或双击确认截图时执行的动作；工具栏按钮仍可单独点击。">
+                        <ComboBox x:Name="CmbDefaultAction" Width="180" Height="30" FontSize="12" VerticalContentAlignment="Center">
+                            <ComboBoxItem Content="复制到剪贴板（默认）" Tag="None"/>
+                            <ComboBoxItem Content="保存为文件" Tag="Save"/>
+                            <ComboBoxItem Content="贴图到屏幕" Tag="Pin"/>
+                            <ComboBoxItem Content="截屏翻译" Tag="Translate"/>
+                            <ComboBoxItem Content="文字识别" Tag="Ocr"/>
+                        </ComboBox>
+                    </local:SettingRow>
+                    <local:SettingRow x:Name="RowAutoSave" Title="自动保存到目录" Description="开启后「保存为文件」不再弹另存为，直接按下面的目录和文件名模板落盘。">
+                        <CheckBox x:Name="ChkAutoSave" Style="{StaticResource ToggleSwitch}"/>
+                    </local:SettingRow>
+                    <local:SettingRow x:Name="RowAutoSaveDir" Title="自动保存目录" Description="留空时使用「图片\SharpCapture」。">
+                        <StackPanel Orientation="Horizontal" Width="340">
+                            <TextBox x:Name="TxtAutoSaveDir" Style="{StaticResource PathBox}" Width="250"/>
+                            <Button Content="浏览…" Style="{StaticResource SecondaryBtn}" Margin="8,0,0,0" Height="30" Click="BrowseAutoSaveDir_Click"/>
+                        </StackPanel>
+                    </local:SettingRow>
+                    <local:SettingRow x:Name="RowNameTemplate" Title="文件名模板" Description="支持 {yyyyMMdd_HHmmss}、{yyyyMMdd}、{HHmmss}、{w}、{h}。">
+                        <TextBox x:Name="TxtNameTemplate" Style="{StaticResource InputBox}" Width="260"/>
+                    </local:SettingRow>
                 </StackPanel>
             </Border>
 

@@ -43,6 +43,7 @@ public partial class SettingsWindow : Window
         ("翻译", "engines", "翻译引擎", () => new EnginesPage()),
         ("翻译", "local-model", "本地模型", () => new LocalModelPage()),
         ("文字识别", "ocr", "文字识别（OCR）", () => new OcrPage()),
+        ("系统", "history", "历史记录", () => new HistoryPage()),
         ("系统", "advanced", "高级与诊断", () => new AdvancedPage()),
         ("系统", "help", "帮助与使用说明", () => new HelpPage()),
         ("系统", "about", "关于与更新", () => new AboutPage()),
@@ -260,7 +261,9 @@ public partial class SettingsWindow : Window
         }
 
         BtnResetPage.Visibility = page.IsReadOnly ? Visibility.Collapsed : Visibility.Visible;
-        TxtFooterHint.Text = page.IsReadOnly ? "本页为使用说明，不修改任何设置" : "更改将在关闭时自动保存并生效";
+        TxtFooterHint.Text = page.Key.Equals("history", StringComparison.OrdinalIgnoreCase)
+            ? "本页操作立即生效，不随设置保存"
+            : page.IsReadOnly ? "本页为使用说明，不修改任何设置" : "更改将在关闭时自动保存并生效";
 
         if (!string.IsNullOrWhiteSpace(anchor))
             page.TryOpenAnchor(anchor);

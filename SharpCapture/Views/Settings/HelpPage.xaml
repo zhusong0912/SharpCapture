@@ -128,6 +128,9 @@
                         <TextBlock Style="{StaticResource CardDesc}">
                             <Run FontWeight="SemiBold" Text="朗读："/>翻译窗口里每条译文和原文都有朗读按钮，使用 Windows 内置语音（无需联网）。语速在「翻译（语言与朗读）」页调节；某语言找不到对应语音包时会自动回退系统默认语音。
                         </TextBlock>
+                        <TextBlock Style="{StaticResource CardDesc}" Margin="0,6,0,0">
+                            <Run FontWeight="SemiBold" Text="历史记录："/>翻译完成后会自动记入历史，OCR 识别结果也会记录；设置 → 系统 → 历史记录页可查看列表（按「全部 / 翻译 / OCR」筛选、勾选仅看收藏），支持收藏 / 取消收藏、删除选中、清空未收藏或清空全部，并可查看选中记录的原文与译文详情。翻译窗标题栏的「历史」按钮可回看历史并一键重译；是否记录与保留条数在「翻译（语言与朗读）」页设置。
+                        </TextBlock>
                     </StackPanel>
                 </Border>
 

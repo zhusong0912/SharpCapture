@@ -25,6 +25,59 @@ public sealed class AppConfig
     /// <summary>贴图文字标注颜色（#AARRGGBB）：记住上次选的颜色并在新贴图中回填；空字符串 = 使用各标注默认色</summary>
     public string PinMarkupColor { get; set; } = string.Empty;
 
+    // ===== 截图输出：保存格式 / 默认动作 / 自动保存（P0-5、P0-12）=====
+
+    /// <summary>截图保存格式：png（默认）/ jpg / bmp；旧配置没有该字段时为 png</summary>
+    public string SaveFormat { get; set; } = "png";
+
+    /// <summary>JPG 保存质量（60～100）</summary>
+    public int JpegQuality { get; set; } = 90;
+
+    /// <summary>截图确认（Enter / 双击）时的默认动作：None（复制到剪贴板）/ Copy / Save / Pin / Translate / Ocr</summary>
+    public string DefaultCaptureAction { get; set; } = "None";
+
+    /// <summary>开启后「默认动作=保存」时不再弹另存为，直接保存到 AutoSaveDir</summary>
+    public bool AutoSaveEnabled { get; set; }
+
+    /// <summary>自动保存目录；为空时使用「图片\SharpCapture」</summary>
+    public string AutoSaveDir { get; set; } = string.Empty;
+
+    /// <summary>自动保存文件名模板，支持 {yyyyMMdd_HHmmss}、{yyyyMMdd}、{HHmmss}、{w}、{h}</summary>
+    public string NameTemplate { get; set; } = "{yyyyMMdd_HHmmss}_{w}x{h}";
+
+    // ===== 历史与收藏（P0-1、P0-4）=====
+
+    /// <summary>是否保存翻译 / OCR 历史（含收藏），关闭后不再新增记录</summary>
+    public bool SaveHistory { get; set; } = true;
+
+    /// <summary>翻译 / OCR 历史上限，超出自动淘汰最旧的未收藏记录</summary>
+    public int HistoryMaxCount { get; set; } = 200;
+
+    /// <summary>是否保存最近截图（文件 + 元数据），供复制 / 重贴 / 重识别</summary>
+    public bool SaveCaptureHistory { get; set; } = true;
+
+    /// <summary>最近截图保留张数上限</summary>
+    public int CaptureHistoryMaxCount { get; set; } = 50;
+
+    // ===== 固定区域截图（P0-3）=====
+
+    /// <summary>用户保存的固定截图区域（整屏物理坐标 + 名称 + 保存时的屏幕信息）</summary>
+    public List<CaptureRegionPreset> CaptureRegions { get; set; } = new();
+
+    // ===== 贴图增强（P0-6）=====
+
+    /// <summary>贴图默认点击穿透（按住 Ctrl 临时恢复交互）；关闭则贴图默认可交互</summary>
+    public bool PinClickThrough { get; set; }
+
+    /// <summary>最近一次贴图窗口位置（DIP），新建贴图无原截屏位置时用于恢复</summary>
+    public double? PinLastLeft { get; set; }
+    public double? PinLastTop { get; set; }
+
+    // ===== 系统集成（P0-8）=====
+
+    /// <summary>是否注册 sharpcapture:// URL 协议（当前用户 HKCU，无需管理员）</summary>
+    public bool RegisterUrlProtocol { get; set; }
+
     /// <summary>更新包下载源：auto（Gitee 优先）/ gitee / github / ghproxy / ghfast</summary>
     public string UpdateDownloadSource { get; set; } = "auto";
 

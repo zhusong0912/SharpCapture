@@ -397,6 +397,14 @@
             </StackPanel>
         </Border>
 
+        <!-- 截图内轻提示：复制色值/尺寸/坐标、保存固定区域等操作的反馈 -->
+        <Border x:Name="CaptureToast" Visibility="Collapsed" Background="#E61E1E1E" BorderBrush="#5500B4FF"
+                BorderThickness="1" CornerRadius="8" Padding="12,6"
+                HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,24,0,0"
+                IsHitTestVisible="False" Panel.ZIndex="30">
+            <TextBlock x:Name="CaptureToastText" Foreground="White" FontSize="12" Text=""/>
+        </Border>
+
         <!-- 顶层辅助层：十字准线 / 选区控制点 / 放大镜（不拦截鼠标，命中由坐标计算） -->
         <Canvas x:Name="TopCanvas" IsHitTestVisible="False">
             <!-- 十字准线 -->

@@ -128,6 +128,9 @@
                 <Button x:Name="TranslateButton" Content="翻译" Width="76" Height="30" FontSize="12" Click="TranslateButton_Click"
                         Background="#FF0A84FF" Foreground="White" BorderThickness="0" Cursor="Hand"
                         ToolTip="把识别出的文字带入翻译窗口并翻译"/>
+                <Button x:Name="ExportButton" Content="导出" Width="64" Height="30" FontSize="12" Click="ExportButton_Click"
+                        Margin="8,0,0,0" Background="#FFF0F2F5" Foreground="#FF33373D" BorderThickness="0" Cursor="Hand"
+                        ToolTip="导出识别文字（TXT / Markdown / JSON）"/>
                 <Button x:Name="CopyButton" Content="复制全部" Width="88" Height="30" FontSize="12" Click="CopyButton_Click"
                         Margin="8,0,0,0" Background="#FFF0F2F5" Foreground="#FF33373D" BorderThickness="0" Cursor="Hand"/>
                 <Button Content="关闭" Width="64" Height="30" FontSize="12" Click="CloseButton_Click" Margin="8,0,0,0"

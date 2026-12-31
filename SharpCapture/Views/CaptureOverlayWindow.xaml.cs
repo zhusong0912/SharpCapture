@@ -128,6 +128,10 @@ public partial class CaptureOverlayWindow : Window
     private System.Windows.Point _pendingElementQueryDip;
     private bool _hasPendingElementQuery;
     private System.Windows.Threading.DispatcherTimer? _elementHoverTimer;
+    private System.Windows.Threading.DispatcherTimer? _toastTimer;
+
+    /// <summary>从托盘/热键固定区域启动时的初始选区（物理像素）；Loaded 后直接进入调整态（P0-3）</summary>
+    public System.Drawing.Rectangle? PresetPhysicalRegion { get; set; }
     private bool _elementDetectionRunning;      // 同一时间只允许一个后台识别任务在跑
     private int _elementDetectionGeneration;    // 结果代次：丢弃过期的异步识别结果
     private System.Threading.CancellationTokenSource? _elementDetectionCts;
@@ -235,6 +239,13 @@ public partial class CaptureOverlayWindow : Window
         // 缓存当前可见窗口列表，用于框选时边缘智能吸附
         _snapWindows = WindowDetector.GetVisibleWindows(_physicalBounds);
 
+        // 从托盘/固定区域预设启动：直接按预设区域进入调整态，省去重新框选（P0-3）
+        if (PresetPhysicalRegion is { } preset && preset.Width > 2 && preset.Height > 2 &&
+            System.Drawing.Rectangle.Intersect(preset, _physicalBounds).Width > 2)
+        {
+            EnterAdjustFromPhysical(preset);
+        }
+
         Activate();
         Focus();
     }
@@ -308,7 +319,7 @@ public partial class CaptureOverlayWindow : Window
             // 双击选区内：确认并复制（等价 Enter）
             if (e.ClickCount == 2 && InsideSelection(p))
             {
-                CopyToClipboardAndFinish();
+                ConfirmAction();
                 return;
             }
             var mode = HitTestHandle(p);
@@ -3002,6 +3013,7 @@ public partial class CaptureOverlayWindow : Window
         try
         {
             using var bmp = BuildResult();
+            RecordCaptureHistory(bmp);
             result = ClipboardHelper.SetImage(bmp);
         }
         catch (Exception ex)
@@ -3021,18 +3033,204 @@ public partial class CaptureOverlayWindow : Window
         return AnnotationRenderer.Render(_workBitmap!, _actions);
     }
 
+    /// <summary>确认（Enter / 双击）时按「截图后默认动作」设置执行（P0-5）</summary>
+    private void ConfirmAction()
+    {
+        var action = (AppState.Config?.DefaultCaptureAction ?? string.Empty).Trim();
+        switch (action)
+        {
+            case "Copy":
+                CopyToClipboardAndFinish();
+                return;
+            case "Save":
+                if (AppState.Config?.AutoSaveEnabled == true) SaveResultAuto();
+                else SaveResult();
+                return;
+            case "Pin":
+            case "Translate":
+            case "Ocr":
+            case "OcrCopy":
+                CommitAndRaise(action);
+                return;
+            default:
+                CopyToClipboardAndFinish();
+                return;
+        }
+    }
+
+    /// <summary>按默认动作结束本次截图并交给主程序（贴图 / 翻译 / 文字识别）</summary>
+    private void CommitAndRaise(string action)
+    {
+        var result = BuildResult();
+        RecordCaptureHistory(result);
+        ActionRequested?.Invoke(this, new CaptureActionEventArgs(action, result, GetSelectionPhysicalRect()));
+        Finish();
+    }
+
+    /// <summary>保存到自动保存目录，不弹另存为；文件名与格式按设置（P0-5）</summary>
+    private void SaveResultAuto()
+    {
+        try
+        {
+            using var bmp = BuildResult();
+            RecordCaptureHistory(bmp);
+            var path = CaptureExport.SaveToAutoFolder(bmp);
+            ShowCaptureToast("已保存：" + System.IO.Path.GetFileName(path));
+            Finish();
+        }
+        catch (Exception ex)
+        {
+            WinMessageBox.Show("保存失败：" + ex.Message, "锐截", WinButton.OK, WinImage.Error);
+        }
+    }
+
+    /// <summary>记录到最近截图历史（P0-4），失败不影响主流程</summary>
+    private static void RecordCaptureHistory(System.Drawing.Bitmap result)
+    {
+        try { CaptureHistoryService.Add(result); } catch { /* 历史记录失败忽略 */ }
+    }
+
+    /// <summary>截图内轻提示（1.6 秒后自动隐藏）</summary>
+    private void ShowCaptureToast(string text)
+    {
+        if (CaptureToast == null) return;
+        CaptureToastText.Text = text;
+        CaptureToast.Visibility = Visibility.Visible;
+        if (_toastTimer == null)
+        {
+            _toastTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
+            _toastTimer.Tick += (_, _) =>
+            {
+                _toastTimer!.Stop();
+                CaptureToast.Visibility = Visibility.Collapsed;
+            };
+        }
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    /// <summary>复制鼠标处的像素色值（P0-7）：hex=true 复制 #RRGGBB，否则复制 RGB(r, g, b)</summary>
+    private void CopyPixelColor(bool hex)
+    {
+        if (_fullScreenBitmap == null)
+        {
+            ShowCaptureToast("底图尚未就绪，稍后再试");
+            return;
+        }
+        var p = Mouse.GetPosition(this);
+        var phys = DipToPhysicalPoint(p);
+        var bx = Math.Clamp(phys.X - _physicalBounds.X, 0, _fullScreenBitmap.Width - 1);
+        var by = Math.Clamp(phys.Y - _physicalBounds.Y, 0, _fullScreenBitmap.Height - 1);
+        var c = _fullScreenBitmap.GetPixel(bx, by);
+        var text = hex ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : $"RGB({c.R}, {c.G}, {c.B})";
+        try
+        {
+            ClipboardHelper.SetText(text);
+            ShowCaptureToast("已复制色值 " + text);
+        }
+        catch (Exception ex)
+        {
+            ShowCaptureToast("复制失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>复制当前选区尺寸（P0-7）</summary>
+    private void CopySelectionSize()
+    {
+        if (_stage is not (Stage.Adjust or Stage.Editing))
+        {
+            ShowCaptureToast("请先完成框选，再复制尺寸");
+            return;
+        }
+        var phys = GetSelectionPhysicalRect();
+        var text = $"{phys.Width} × {phys.Height}";
+        try
+        {
+            ClipboardHelper.SetText(text);
+            ShowCaptureToast("已复制尺寸 " + text);
+        }
+        catch (Exception ex)
+        {
+            ShowCaptureToast("复制失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>复制当前选区坐标（物理像素）；未完成框选时复制光标坐标（P0-7）</summary>
+    private void CopySelectionPosition()
+    {
+        string text;
+        if (_stage is Stage.Adjust or Stage.Editing)
+        {
+            var phys = GetSelectionPhysicalRect();
+            text = $"{phys.X},{phys.Y},{phys.Width},{phys.Height}";
+        }
+        else
+        {
+            var p = DipToPhysicalPoint(Mouse.GetPosition(this));
+            text = $"{p.X},{p.Y}";
+        }
+        try
+        {
+            ClipboardHelper.SetText(text);
+            ShowCaptureToast("已复制坐标 " + text);
+        }
+        catch (Exception ex)
+        {
+            ShowCaptureToast("复制失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>把当前选区保存为固定区域预设（P0-3），之后可从托盘一键重新截取</summary>
+    private void SaveRegionPreset()
+    {
+        if (_stage is not (Stage.Adjust or Stage.Editing))
+        {
+            ShowCaptureToast("请先完成框选或调整选区，再保存固定区域");
+            return;
+        }
+        try
+        {
+            var cfg = AppState.Config ?? ConfigService.Load();
+            var rect = GetSelectionPhysicalRect();
+            var name = $"区域 {cfg.CaptureRegions.Count + 1}";
+            cfg.CaptureRegions.Add(new SharpCapture.Models.CaptureRegionPreset
+            {
+                Name = name,
+                X = rect.X,
+                Y = rect.Y,
+                Width = rect.Width,
+                Height = rect.Height,
+                ScreenX = _physicalBounds.X,
+                ScreenY = _physicalBounds.Y,
+                ScreenWidth = _physicalBounds.Width,
+                ScreenHeight = _physicalBounds.Height
+            });
+            AppState.Config = cfg;
+            ConfigService.Save(cfg);
+            ShowCaptureToast($"已保存固定区域「{name}」，可从托盘一键截取");
+        }
+        catch (Exception ex)
+        {
+            ShowCaptureToast("保存固定区域失败：" + ex.Message);
+        }
+    }
+
     private void SaveResult()
     {
+        // 保存格式按设置（P0-12）：PNG / JPG / BMP，扩展名与真实编码保持一致
+        var format = AppState.Config?.SaveFormat;
+        var ext = CaptureExport.GetExtension(format);
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
-            Filter = "PNG 图片|*.png",
-            FileName = $"SharpCapture_{DateTime.Now:yyyyMMdd_HHmmss}.png"
+            Filter = CaptureExport.GetDialogFilter(format),
+            FileName = $"SharpCapture_{DateTime.Now:yyyyMMdd_HHmmss}{ext}"
         };
         if (dlg.ShowDialog() != true) return;
         try
         {
             using var bmp = BuildResult();
-            bmp.Save(dlg.FileName, ImageFormat.Png);
+            RecordCaptureHistory(bmp);
+            CaptureExport.Save(bmp, dlg.FileName, format);
             Finish();
         }
         catch (Exception ex)
@@ -3095,7 +3293,7 @@ public partial class CaptureOverlayWindow : Window
             else if (_stage == Stage.Adjust || _stage == Stage.Editing)
             {
                 e.Handled = true;
-                CopyToClipboardAndFinish();
+                ConfirmAction();
             }
         }
     }
@@ -3124,6 +3322,30 @@ public partial class CaptureOverlayWindow : Window
         if (ThicknessBox.IsKeyboardFocusWithin || ThicknessPopup.IsOpen ||
             TextFontSizeBox.IsKeyboardFocusWithin)
             return;
+
+        // 取色 / 尺寸 / 坐标复制（P0-7）：H 复制 HEX、R 复制 RGB、S 复制尺寸、Z 复制坐标
+        if (!ctrl)
+        {
+            switch (e.Key)
+            {
+                case Key.H:
+                    e.Handled = true;
+                    CopyPixelColor(hex: true);
+                    return;
+                case Key.R:
+                    e.Handled = true;
+                    CopyPixelColor(hex: false);
+                    return;
+                case Key.S:
+                    e.Handled = true;
+                    CopySelectionSize();
+                    return;
+                case Key.Z:
+                    e.Handled = true;
+                    CopySelectionPosition();
+                    return;
+            }
+        }
 
         if (_stage == Stage.Selecting)
         {
@@ -3158,7 +3380,7 @@ public partial class CaptureOverlayWindow : Window
             if (e.Key == Key.Enter)
             {
                 e.Handled = true;
-                CopyToClipboardAndFinish();
+                ConfirmAction();
                 return;
             }
             if (e.Key == Key.L)
@@ -3171,6 +3393,12 @@ public partial class CaptureOverlayWindow : Window
             {
                 e.Handled = true;
                 RequestOcr();
+                return;
+            }
+            if (e.Key == Key.P)
+            {
+                e.Handled = true;
+                SaveRegionPreset();
                 return;
             }
             if (ctrl && e.Key == Key.Z)
@@ -3199,9 +3427,9 @@ public partial class CaptureOverlayWindow : Window
         // Editing
         if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
         {
-            // 标注阶段按 Enter 同样确认并复制（文字输入框内的 Enter 由输入框自己处理，不会冒泡到这里）
+            // 标注阶段按 Enter 同样确认；默认动作由设置决定（文字输入框内的 Enter 由输入框自己处理，不会冒泡到这里）
             e.Handled = true;
-            CopyToClipboardAndFinish();
+            ConfirmAction();
         }
         else if (e.Key == Key.L)
         {
@@ -3212,6 +3440,11 @@ public partial class CaptureOverlayWindow : Window
         {
             e.Handled = true;
             RequestOcr();
+        }
+        else if (e.Key == Key.P)
+        {
+            e.Handled = true;
+            SaveRegionPreset();
         }
         else if (e.Key == Key.Z && ctrl)
         {

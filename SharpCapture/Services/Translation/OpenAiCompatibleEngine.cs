@@ -45,10 +45,11 @@ public sealed class OpenAiCompatibleEngine : OnlineEngineBase
             var target = ResolveTarget(to, source);
             var sourceName = LanguageCatalog.PromptName(source);
             var targetName = LanguageCatalog.PromptName(target);
+            var glossaryHint = AppState.Config?.Translate?.BuildGlossaryHint() ?? string.Empty;
 
             var systemPrompt =
                 "你是一个专业翻译引擎。只输出译文，不要解释、不要加引号、不要输出原文。" +
-                $"把下面的{sourceName}文本翻译成{targetName}，保持原意和语气。";
+                $"把下面的{sourceName}文本翻译成{targetName}，保持原意和语气。" + glossaryHint;
 
             var payload = new
             {

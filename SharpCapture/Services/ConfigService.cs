@@ -10,10 +10,42 @@ namespace SharpCapture.Services;
 /// </summary>
 public static class ConfigService
 {
-    private static readonly string ConfigDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "SharpCapture");
-    private static readonly string ConfigPath = Path.Combine(ConfigDir, "config.json");
+    /// <summary>便携模式标记文件名：程序目录存在该文件时，配置/历史/截图缓存都写到程序目录</summary>
+    public const string PortableFlagName = "portable.flag";
+
+    /// <summary>是否处于便携模式（程序目录存在 portable.flag，适合放在 U 盘/免安装目录）</summary>
+    public static bool IsPortable =>
+        File.Exists(Path.Combine(AppContext.BaseDirectory, PortableFlagName));
+
+    /// <summary>数据目录：便携模式=程序目录；否则 %APPDATA%\SharpCapture（配置/历史/截图缓存共用）</summary>
+    public static string GetDataDirectory()
+    {
+        if (IsPortable) return AppContext.BaseDirectory;
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "SharpCapture");
+    }
+
+    private static string ConfigPath => Path.Combine(GetDataDirectory(), "config.json");
+
+    /// <summary>切换便携模式：在程序目录创建/删除 portable.flag；目录不可写时返回 false</summary>
+    public static bool SetPortableMode(bool enabled)
+    {
+        var flag = Path.Combine(AppContext.BaseDirectory, PortableFlagName);
+        try
+        {
+            if (enabled)
+                File.WriteAllText(flag, "SharpCapture portable mode");
+            else if (File.Exists(flag))
+                File.Delete(flag);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     // 并发保存串行化（设置窗保存与翻译窗关闭写位置可能同时发生）
     private static readonly object SaveLock = new();
 
@@ -97,7 +129,7 @@ public static class ConfigService
     {
         lock (SaveLock)
         {
-            Directory.CreateDirectory(ConfigDir);
+            Directory.CreateDirectory(GetDataDirectory());
             var json = JsonSerializer.Serialize(config, JsonOptions);
             var tmpPath = ConfigPath + ".tmp";
             File.WriteAllText(tmpPath, json);

@@ -13,7 +13,15 @@ public sealed class TrayService : IDisposable
     private readonly NotifyIcon _notifyIcon;
     private readonly System.Drawing.Icon? _appIcon;
     private readonly Dictionary<string, ToolStripMenuItem> _hotkeyItems = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ToolStripMenuItem _regionsMenu;
+    private readonly ToolStripMenuItem _historyMenu;
     private bool _disposed;
+
+    /// <summary>固定区域预设数据源：菜单打开时动态重建子菜单（P0-3）</summary>
+    public Func<IReadOnlyList<CaptureRegionPreset>>? RegionsProvider { get; set; }
+
+    /// <summary>最近截图数据源：菜单打开时动态重建子菜单（P0-4）</summary>
+    public Func<IReadOnlyList<CaptureHistoryItem>>? CaptureHistoryProvider { get; set; }
 
     /// <summary>菜单点击回调：参数为菜单项标识</summary>
     public event Action<string>? MenuClicked;
@@ -37,6 +45,12 @@ public sealed class TrayService : IDisposable
         menu.Items.Add(CreateHotkeyItem("ScreenshotTranslate", "截图翻译", hotkeys));
         menu.Items.Add(CreateHotkeyItem("ChoiceTranslate", "划词翻译", hotkeys));
         menu.Items.Add(new ToolStripSeparator());
+        _regionsMenu = new ToolStripMenuItem("固定区域截图");
+        _historyMenu = new ToolStripMenuItem("最近截图");
+        menu.Items.Add(_regionsMenu);
+        menu.Items.Add(_historyMenu);
+        menu.Items.Add("关闭全部贴图", null, (_, _) => MenuClicked?.Invoke("ClosePins"));
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("显示主窗", null, (_, _) => MenuClicked?.Invoke("ShowMain"));
         menu.Items.Add("设置", null, (_, _) => MenuClicked?.Invoke("Settings"));
         menu.Items.Add("使用说明", null, (_, _) => MenuClicked?.Invoke("Help"));
@@ -45,8 +59,67 @@ public sealed class TrayService : IDisposable
         menu.Items.Add("退出", null, (_, _) => MenuClicked?.Invoke("Exit"));
 
         _notifyIcon.ContextMenuStrip = menu;
+        // 打开菜单时按最新配置重建固定区域 / 最近截图子菜单
+        menu.Opening += (_, _) =>
+        {
+            try { RebuildRegionsMenu(); } catch { /* 子菜单重建失败忽略 */ }
+            try { RebuildHistoryMenu(); } catch { /* 子菜单重建失败忽略 */ }
+        };
         _notifyIcon.DoubleClick += (_, _) => MenuClicked?.Invoke("ShowMain");
         _notifyIcon.BalloonTipClicked += (_, _) => MenuClicked?.Invoke("CheckUpdate");
+    }
+
+    /// <summary>重建「固定区域截图」子菜单（P0-3）</summary>
+    private void RebuildRegionsMenu()
+    {
+        _regionsMenu.DropDownItems.Clear();
+        var regions = RegionsProvider?.Invoke() ?? Array.Empty<CaptureRegionPreset>();
+        if (regions.Count == 0)
+        {
+            _regionsMenu.DropDownItems.Add(new ToolStripMenuItem("（尚未保存：截图调整时按 P 保存固定区域）") { Enabled = false });
+            return;
+        }
+        foreach (var preset in regions)
+        {
+            _regionsMenu.DropDownItems.Add(new ToolStripMenuItem(
+                $"{preset.Name}（{preset.Width}×{preset.Height}）", null,
+                (_, _) => MenuClicked?.Invoke("Region:" + preset.Id)));
+        }
+        _regionsMenu.DropDownItems.Add(new ToolStripSeparator());
+        _regionsMenu.DropDownItems.Add(new ToolStripMenuItem("管理固定区域（打开设置）", null,
+            (_, _) => MenuClicked?.Invoke("SettingsRegions")));
+    }
+
+    /// <summary>重建「最近截图」子菜单（P0-4）</summary>
+    private void RebuildHistoryMenu()
+    {
+        _historyMenu.DropDownItems.Clear();
+        var items = CaptureHistoryProvider?.Invoke() ?? Array.Empty<CaptureHistoryItem>();
+        if (items.Count == 0)
+        {
+            _historyMenu.DropDownItems.Add(new ToolStripMenuItem("（暂无最近截图）") { Enabled = false });
+            return;
+        }
+        var show = items.Take(15).ToList();
+        foreach (var item in show)
+        {
+            var entry = new ToolStripMenuItem(item.DisplayText);
+            entry.DropDownItems.Add(new ToolStripMenuItem("复制图片", null,
+                (_, _) => MenuClicked?.Invoke("HistoryCopy:" + item.Id)));
+            entry.DropDownItems.Add(new ToolStripMenuItem("重新贴图", null,
+                (_, _) => MenuClicked?.Invoke("HistoryPin:" + item.Id)));
+            entry.DropDownItems.Add(new ToolStripMenuItem("识别文字", null,
+                (_, _) => MenuClicked?.Invoke("HistoryOcr:" + item.Id)));
+            entry.DropDownItems.Add(new ToolStripSeparator());
+            entry.DropDownItems.Add(new ToolStripMenuItem("删除这张", null,
+                (_, _) => MenuClicked?.Invoke("HistoryDelete:" + item.Id)));
+            _historyMenu.DropDownItems.Add(entry);
+        }
+        _historyMenu.DropDownItems.Add(new ToolStripSeparator());
+        _historyMenu.DropDownItems.Add(new ToolStripMenuItem("打开截图历史目录", null,
+            (_, _) => MenuClicked?.Invoke("OpenCaptureHistoryDir")));
+        _historyMenu.DropDownItems.Add(new ToolStripMenuItem("清空最近截图", null,
+            (_, _) => MenuClicked?.Invoke("ClearCaptureHistory")));
     }
 
     private ToolStripMenuItem CreateHotkeyItem(string action, string title, IEnumerable<HotkeyConfig>? hotkeys)

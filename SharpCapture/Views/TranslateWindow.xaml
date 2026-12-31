@@ -160,6 +160,10 @@
                 </Grid>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="HistoryButton" Content="历史" Width="40" Style="{StaticResource TitleBarButton}"
+                            Margin="0,0,4,0" ToolTip="翻译 / OCR 历史与收藏（点击可重译）" Click="HistoryButton_Click"/>
+                    <Button x:Name="ExportButton" Content="导出" Width="40" Style="{StaticResource TitleBarButton}"
+                            Margin="0,0,4,0" ToolTip="导出译文（Markdown / TXT / JSON）" Click="ExportButton_Click"/>
                     <Button x:Name="TranslateButton" Content="翻译" Width="44" Style="{StaticResource PrimaryTitleBarButton}"
                             Margin="0,0,4,0" ToolTip="按修改后的原文重新翻译（原文框内按 Enter 也可以）" Click="TranslateButton_Click"/>
                     <Button x:Name="PinButton" Style="{StaticResource PinIconButton}"

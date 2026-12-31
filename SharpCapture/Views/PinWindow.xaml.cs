@@ -160,6 +160,12 @@ public partial class PinWindow : Window
             Left = rect.X / sx;
             Top = rect.Y / sy;
         }
+        else if (AppState.Config?.PinLastLeft is { } lastLeft && AppState.Config?.PinLastTop is { } lastTop)
+        {
+            // 没有原截屏位置时恢复上次贴图位置（P0-6 位置记忆）
+            Left = lastLeft;
+            Top = lastTop;
+        }
         ApplyPixelSize();
     }
 
@@ -196,6 +202,17 @@ public partial class PinWindow : Window
     {
         _closed = true;
         _zoomIndicatorTimer.Stop();
+        // 记住贴图位置，供下次贴图恢复（P0-6 位置记忆）
+        try
+        {
+            if (_sized && !double.IsNaN(Left) && !double.IsNaN(Top) && AppState.Config != null)
+            {
+                AppState.Config.PinLastLeft = Left;
+                AppState.Config.PinLastTop = Top;
+                ConfigService.Save(AppState.Config);
+            }
+        }
+        catch { /* 位置保存失败不影响关闭 */ }
     }
 
     private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -252,6 +269,14 @@ public partial class PinWindow : Window
 
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        // 透明度快捷键（P0-6）：Ctrl+↑ 提高不透明度，Ctrl+↓ 降低不透明度
+        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && (e.Key == Key.Up || e.Key == Key.Down))
+        {
+            var delta = e.Key == Key.Up ? 0.05 : -0.05;
+            Opacity = Math.Clamp(Opacity + delta, 0.1, 1.0);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.C && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
             if (TryCopySelectedText()) e.Handled = true;

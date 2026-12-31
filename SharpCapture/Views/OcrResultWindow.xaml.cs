@@ -127,6 +127,43 @@ public partial class OcrResultWindow : Window
         }
     }
 
+    /// <summary>导出识别结果（P0-11）：TXT / Markdown / JSON</summary>
+    private void ExportButton_Click(object sender, RoutedEventArgs e)
+    {
+        var text = ResultText.Text ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            HintText.Text = "没有可导出的内容";
+            return;
+        }
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "文本文件|*.txt|Markdown 文件|*.md|JSON 文件|*.json",
+            FileName = $"SharpCapture_OCR_{DateTime.Now:yyyyMMdd_HHmmss}.txt"
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            var content = dlg.FilterIndex switch
+            {
+                2 => $"# 文字识别结果\n\n{text}\n",
+                3 => System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    kind = "ocr",
+                    text,
+                    exportedAt = DateTime.Now.ToString("s")
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
+                _ => text
+            };
+            System.IO.File.WriteAllText(dlg.FileName, content, System.Text.Encoding.UTF8);
+            HintText.Text = "已导出：" + System.IO.Path.GetFileName(dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            HintText.Text = "导出失败：" + ex.Message;
+        }
+    }
+
     private void TranslateButton_Click(object sender, RoutedEventArgs e)
     {
         var text = ResultText.Text.Trim();

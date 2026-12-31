@@ -30,6 +30,36 @@ public sealed class TranslateConfig
     /// <summary>GPU 层数；纯 CPU 环境用 0</summary>
     public int GpuLayerCount { get; set; }
 
+    /// <summary>术语表：翻译时把 Source 按 Target 的指定译法输出（P0-2）</summary>
+    public List<GlossaryEntry> Glossary { get; set; } = new();
+
+    /// <summary>术语表总开关：关闭后不向任何引擎注入术语</summary>
+    public bool GlossaryEnabled { get; set; } = true;
+
+    /// <summary>启用的有效术语（去掉空项、大小写不敏感去重）</summary>
+    public IEnumerable<GlossaryEntry> GetActiveGlossary()
+    {
+        if (!GlossaryEnabled || Glossary == null) yield break;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var g in Glossary)
+        {
+            if (g == null) continue;
+            var s = g.Source?.Trim() ?? string.Empty;
+            var t = g.Target?.Trim() ?? string.Empty;
+            if (s.Length == 0 || t.Length == 0) continue;
+            if (!seen.Add(s)) continue;
+            yield return new GlossaryEntry { Source = s, Target = t };
+        }
+    }
+
+    /// <summary>拼成提示用的术语说明（最多 50 条）；无启用术语时返回空字符串</summary>
+    public string BuildGlossaryHint()
+    {
+        var terms = GetActiveGlossary().Take(50).Select(g => $"{g.Source}→{g.Target}").ToList();
+        if (terms.Count == 0) return string.Empty;
+        return " 术语表（必须严格按以下译法输出）：" + string.Join("；", terms) + "。";
+    }
+
     /// <summary>模型完整路径：安装目录下的 Models\GgufFileName</summary>
     public string GetModelPath(string modelsDirectory) => Path.Combine(modelsDirectory, GgufFileName);
 }

@@ -38,15 +38,18 @@ public partial class LongScreenshotPreviewWindow : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
+        // 长截图同样按设置的保存格式（P0-12）
+        var format = AppState.Config?.SaveFormat;
+        var ext = CaptureExport.GetExtension(format);
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
-            Filter = "PNG 图片|*.png",
-            FileName = $"SharpCapture_Long_{DateTime.Now:yyyyMMdd_HHmmss}.png"
+            Filter = CaptureExport.GetDialogFilter(format),
+            FileName = $"SharpCapture_Long_{DateTime.Now:yyyyMMdd_HHmmss}{ext}"
         };
         if (dlg.ShowDialog() != true) return;
         try
         {
-            _bitmap.Save(dlg.FileName, System.Drawing.Imaging.ImageFormat.Png);
+            CaptureExport.Save(_bitmap, dlg.FileName, format);
             TxtHint.Text = "已保存：" + System.IO.Path.GetFileName(dlg.FileName);
         }
         catch (Exception ex)

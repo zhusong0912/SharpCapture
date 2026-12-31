@@ -14,6 +14,8 @@ namespace SharpCapture;
 public partial class App : System.Windows.Application
 {
     private static Mutex? _singleInstanceMutex;
+    private SingleInstanceService? _singleInstance;
+    private string[]? _startupArgs;
 
     private HotkeyService? _hotkeyService;
     private GlobalKeyboardHook? _keyboardHook;
@@ -41,14 +43,25 @@ public partial class App : System.Windows.Application
         // 1. DPI 感知必须在创建任何窗口前设置
         Win32Api.SetProcessDpiAwarenessContext(Win32Api.DpiAwarenessPerMonitorV2);
 
-        // 2. 单实例检查
+        // 2. 单实例检查：已在运行时通过命名管道把启动参数转发给现有实例（唤起主窗或执行动作）
+        _singleInstance = new SingleInstanceService();
         _singleInstanceMutex = new Mutex(true, "SharpCapture_SingleInstance", out var createdNew);
         if (!createdNew)
         {
+            var forwarded = BuildStartupCommand(e.Args);
+            if (_singleInstance.TrySend(forwarded))
+            {
+                Shutdown();
+                return;
+            }
             System.Windows.MessageBox.Show("锐截已在运行", "锐截 SharpCapture", MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown();
             return;
         }
+        _startupArgs = e.Args;
+        _singleInstance.CommandReceived += cmd =>
+            Dispatcher.BeginInvoke(new Action(() => HandleExternalCommand(cmd)));
+        _singleInstance.StartListener();
 
         base.OnStartup(e);
 
@@ -73,13 +86,17 @@ public partial class App : System.Windows.Application
         _config = ConfigService.Load();
         AppState.Config = _config;
 
-        // 4. 初始化贴图管理器
-        _pinManager = new PinWindowManager();
+        // URL 协议注册状态同步（P0-8）：设置页开启过则确保当前用户注册表项存在
+        if (_config.RegisterUrlProtocol) ProtocolService.SetRegistered(true);
+
+        // 4. 初始化贴图管理器（点击穿透模式按配置启用，P0-6）
+        _pinManager = new PinWindowManager { ClickThrough = _config.PinClickThrough };
 
         // 5. 全局键盘钩子：仅在需要全局捕获 Esc（倒计时/滚动长截图）时按需安装，
         //    平时不挂全局键盘钩子，减少常驻开销与被安全软件误报的风险
         _keyboardHook = new GlobalKeyboardHook();
         _keyboardHook.KeyEvent += OnGlobalKeyEvent;
+        UpdateKeyHookInstallState(); // 贴图点击穿透模式需要常驻监听 Ctrl
 
         // 6. 全局热键
         _hotkeyService = new HotkeyService();
@@ -87,11 +104,7 @@ public partial class App : System.Windows.Application
         _hotkeyService.RegisterAll(_config.Hotkeys);
 
         // 7. 托盘
-        if (_config.ShowTrayIcon)
-        {
-            _tray = new TrayService(_config.Hotkeys);
-            _tray.MenuClicked += OnTrayMenuClicked;
-        }
+        if (_config.ShowTrayIcon) CreateTray();
 
         // 8. 主窗口隐藏启动（常驻托盘）
         var main = new MainWindow();
@@ -105,6 +118,113 @@ public partial class App : System.Windows.Application
         // 10. 后台静默上报匿名启动计数（每天最多一次，可在设置页关闭）
         _ = ReportUsageStatsAsync();
 
+        // 11. 处理启动参数（命令行 / URL 协议）：如 SharpCapture.exe --translate 或 sharpcapture://capture
+        if (_startupArgs != null && _startupArgs.Length > 0)
+        {
+            var command = BuildStartupCommand(_startupArgs);
+            Dispatcher.BeginInvoke(new Action(() => HandleExternalCommand(command)));
+        }
+
+    }
+
+    /// <summary>创建托盘并挂上固定区域 / 最近截图的动态菜单数据源（P0-3、P0-4）</summary>
+    private void CreateTray()
+    {
+        if (_tray != null) return;
+        _tray = new TrayService(_config?.Hotkeys);
+        _tray.RegionsProvider = () => _config?.CaptureRegions ?? new List<CaptureRegionPreset>();
+        _tray.CaptureHistoryProvider = CaptureHistoryService.LoadAll;
+        _tray.MenuClicked += OnTrayMenuClicked;
+    }
+
+    /// <summary>把启动参数 / URL 协议解析为内部命令；无有效参数时视为「显示主窗」</summary>
+    private static string BuildStartupCommand(string[]? args)
+    {
+        if (args == null) return "show";
+        foreach (var arg in args)
+        {
+            if (ProtocolService.TryParseArgument(arg, out var action))
+                return action;
+        }
+        return "show";
+    }
+
+    /// <summary>处理第二实例转发 / 命令行 / URL 协议的命令（P0-8、P0-9）</summary>
+    private void HandleExternalCommand(string command)
+    {
+        switch (command)
+        {
+            case "capture": StartCapture(); break;
+            case "copy": StartCapture("Copy"); break;
+            case "save": StartCapture("Save"); break;
+            case "pin": StartCapture("Pin"); break;
+            case "ocr": StartCapture("Ocr"); break;
+            case "translate": StartCapture("Translate"); break;
+            case "scroll": StartCapture("Scroll"); break;
+            case "settings":
+                try { OpenSettings().ShowDialog(); }
+                catch (Exception ex)
+                {
+                    System.Windows.MessageBox.Show("打开设置失败：" + ex.Message, "锐截 SharpCapture",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                break;
+            default:
+                ShowMainWindow();
+                break;
+        }
+    }
+
+    /// <summary>唤起已运行实例的主窗口（托盘 / 二次启动 / 命令行）</summary>
+    private void ShowMainWindow()
+    {
+        try
+        {
+            if (MainWindow == null) return;
+            MainWindow.Show();
+            if (MainWindow.WindowState == WindowState.Minimized)
+                MainWindow.WindowState = WindowState.Normal;
+            MainWindow.Activate();
+            Win32Api.ForceForegroundWindow(new System.Windows.Interop.WindowInteropHelper(MainWindow).Handle);
+        }
+        catch { /* 唤起失败不影响使用 */ }
+    }
+
+    /// <summary>按固定区域预设直接开始截图（P0-3），显示器布局变化导致区域无效时退回普通截图</summary>
+    private void StartPresetCapture(CaptureRegionPreset preset)
+    {
+        if (_overlay != null) return;
+        var rect = new System.Drawing.Rectangle(preset.X, preset.Y, preset.Width, preset.Height);
+        var vb = WindowDetector.GetVirtualScreenBounds();
+        if (rect.Width < 4 || rect.Height < 4 || System.Drawing.Rectangle.Intersect(rect, vb).Width < 4)
+        {
+            System.Windows.MessageBox.Show($"固定区域「{preset.Name}」已超出当前屏幕范围（可能显示器或缩放已变化），请重新框选后按 P 保存。",
+                "锐截 SharpCapture", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        System.Drawing.Bitmap? preCaptured = null;
+        try
+        {
+            var vs = System.Windows.Forms.SystemInformation.VirtualScreen;
+            preCaptured = ScreenCaptureService.CaptureRegion(vs.X, vs.Y, vs.Width, vs.Height);
+        }
+        catch
+        {
+            preCaptured?.Dispose();
+            preCaptured = null;
+        }
+        _overlay = new CaptureOverlayWindow
+        {
+            InitialForegroundWindow = Win32Api.GetForegroundWindow(),
+            PreCapturedBitmap = preCaptured,
+            PresetPhysicalRegion = rect
+        };
+        _overlay.ActionRequested += OnCaptureAction;
+        _overlay.ScrollCaptureRequested += OnScrollCaptureRequested;
+        _overlay.Cancelled += (_, _) => { _overlay = null; };
+        _overlay.Closed += (_, _) => { _overlay = null; };
+        _overlay.Show();
+        _overlay.Activate();
     }
 
     /// <summary>OCR 模型状态变化（引擎释放/切换等），设置页据此实时刷新显示</summary>
@@ -209,9 +329,15 @@ public partial class App : System.Windows.Application
         }
     }
 
-    /// <summary>全局按键：滚动长截图/倒计时进行中 Esc 取消（键盘钩子仅在此期间按需安装）</summary>
+    /// <summary>全局按键：滚动长截图/倒计时进行中 Esc 取消；点击穿透模式下 Ctrl 按下/松开切换贴图交互</summary>
     private void OnGlobalKeyEvent(int vk, bool pressed)
     {
+        // VK_CONTROL / VK_LCONTROL / VK_RCONTROL：按住 Ctrl 临时恢复贴图交互（P0-6）
+        if (vk == 0x11 || vk == 0xA2 || vk == 0xA3)
+        {
+            _pinManager?.OnCtrlStateChanged(pressed);
+            return;
+        }
         if (pressed && vk == 0x1B) // VK_ESCAPE
         {
             if (_scrollCts != null)
@@ -225,11 +351,12 @@ public partial class App : System.Windows.Application
         }
     }
 
-    /// <summary>按需安装/卸载全局键盘钩子：仅倒计时或滚动长截图进行中需要全局捕获 Esc</summary>
+    /// <summary>按需安装/卸载全局键盘钩子：倒计时、滚动长截图或贴图穿透模式需要常驻监听</summary>
     private void UpdateKeyHookInstallState()
     {
         if (_keyboardHook == null) return;
-        var needed = _countdownWindow != null || _scrollCapturing;
+        var needed = _countdownWindow != null || _scrollCapturing ||
+                     (_pinManager?.Count > 0 && _config?.PinClickThrough == true);
         // Install 内部幂等（已安装直接返回）；Dispose 幂等卸载
         if (needed) _keyboardHook.Install();
         else _keyboardHook.Dispose();
@@ -400,6 +527,9 @@ public partial class App : System.Windows.Application
             });
             var result = await ScrollCaptureService.CaptureAsync(region, target, cts.Token, control, progress);
 
+            // 长截图同样记入最近截图历史（P0-4）
+            try { CaptureHistoryService.Add(result.Image); } catch { /* 历史记录失败忽略 */ }
+
             try { panel?.Close(); } catch { /* ignore */ }
             try { frame?.Close(); } catch { /* ignore */ }
             try { overlay.CloseExternal(); } catch { /* ignore */ }
@@ -464,18 +594,20 @@ public partial class App : System.Windows.Application
         }
     }
 
-    /// <summary>把长图保存为 PNG 文件（保存对话框取消时仍释放位图）</summary>
+    /// <summary>把长图保存为文件（保存格式按设置，取消时仍释放位图）</summary>
     private static void SaveLongImage(System.Drawing.Bitmap bitmap)
     {
         try
         {
+            var format = AppState.Config?.SaveFormat;
+            var ext = CaptureExport.GetExtension(format);
             var dlg = new Microsoft.Win32.SaveFileDialog
             {
-                Filter = "PNG 图片|*.png",
-                FileName = $"SharpCapture_Long_{DateTime.Now:yyyyMMdd_HHmmss}.png"
+                Filter = CaptureExport.GetDialogFilter(format),
+                FileName = $"SharpCapture_Long_{DateTime.Now:yyyyMMdd_HHmmss}{ext}"
             };
             if (dlg.ShowDialog() == true)
-                bitmap.Save(dlg.FileName, System.Drawing.Imaging.ImageFormat.Png);
+                CaptureExport.Save(bitmap, dlg.FileName, format);
         }
         catch (Exception ex)
         {
@@ -501,6 +633,8 @@ public partial class App : System.Windows.Application
     /// <summary>工具栏操作分发：贴图/翻译/复制/保存</summary>
     private void OnCaptureAction(object? sender, CaptureActionEventArgs args)
     {
+        // 记录到最近截图历史（P0-4），失败不影响主流程
+        try { CaptureHistoryService.Add(args.Image); } catch { /* 历史记录失败忽略 */ }
         switch (args.Action)
         {
             case "Pin":
@@ -526,6 +660,7 @@ public partial class App : System.Windows.Application
                 break;
         }
         _overlay = null;
+        UpdateKeyHookInstallState(); // 新建贴图后（穿透模式）按需保持 Ctrl 监听
     }
 
     // ==================== 翻译主流程 ====================
@@ -587,6 +722,7 @@ public partial class App : System.Windows.Application
             else
             {
                 window.SetStatus("翻译完成");
+                window.RecordHistory(); // 记录翻译历史（P0-1）
                 if (!workflow.HasChineseModel)
                     window.SetStatus("提示：当前为英文识别器，识别中文需下载中文模型");
             }
@@ -652,6 +788,13 @@ public partial class App : System.Windows.Application
                 else
                 {
                     window.SetText(result.Text);
+                    // 记录 OCR 历史（P0-1），失败不影响识别结果
+                    try
+                    {
+                        HistoryService.Add("ocr", result.Text, string.Empty, "OCR",
+                            _config?.OcrLanguage ?? "ch", _config?.TargetLanguage ?? "zh-CN");
+                    }
+                    catch { /* 历史记录失败忽略 */ }
                     if (copyToClipboard)
                     {
                         try
@@ -746,6 +889,7 @@ public partial class App : System.Windows.Application
             await workflow.TranslateTextAllEnginesAsync(text,
                 window.SourceLanguageCode, window.TargetLanguageCode, itemProgress, progress, cts.Token);
             window.SetStatus("翻译完成");
+            window.RecordHistory(); // 记录翻译历史（P0-1）
         }
         catch (OperationCanceledException)
         {
@@ -817,6 +961,7 @@ public partial class App : System.Windows.Application
                 _config?.SourceLanguage ?? "auto", _config?.TargetLanguage ?? "zh-CN",
                 itemProgress, progress, cts.Token);
             window.SetStatus("翻译完成");
+            window.RecordHistory(); // 记录翻译历史（P0-1）
         }
         catch (OperationCanceledException)
         {
@@ -924,6 +1069,16 @@ public partial class App : System.Windows.Application
                         _tray = null;
                     }
                     _tray?.UpdateHotkeyLabels(_config.Hotkeys);
+
+                    // 贴图点击穿透模式即时生效（P0-6）并按需保持 Ctrl 监听
+                    if (_pinManager != null)
+                    {
+                        _pinManager.ClickThrough = _config.PinClickThrough;
+                        _pinManager.ApplyClickThroughMode(_config.PinClickThrough);
+                    }
+                    UpdateKeyHookInstallState();
+                    // URL 协议注册状态与设置同步（P0-8）
+                    try { ProtocolService.SetRegistered(_config.RegisterUrlProtocol); } catch { /* 注册失败忽略 */ }
                 }
 
                 // 切换/替换过模型或识别语言：释放旧引擎，下次翻译用新模型重新加载
@@ -962,8 +1117,43 @@ public partial class App : System.Windows.Application
 
     private void OnTrayMenuClicked(string action)
     {
+        // 固定区域截图（P0-3）
+        if (action.StartsWith("Region:", StringComparison.Ordinal))
+        {
+            var id = action["Region:".Length..];
+            var preset = _config?.CaptureRegions.FirstOrDefault(p => p.Id == id);
+            if (preset != null) StartPresetCapture(preset);
+            return;
+        }
+        // 最近截图（P0-4）：HistoryCopy:xxx / HistoryPin:xxx / HistoryOcr:xxx / HistoryDelete:xxx
+        if (action.StartsWith("History", StringComparison.Ordinal) && action.Contains(':'))
+        {
+            HandleHistoryAction(action);
+            return;
+        }
+
         switch (action)
         {
+            case "SettingsRegions":
+                _ = Dispatcher.InvokeAsync(() =>
+                {
+                    try { OpenSettings(openPageKey: "advanced", openAnchor: "regions").ShowDialog(); }
+                    catch (Exception ex)
+                    {
+                        System.Windows.MessageBox.Show("打开设置失败：" + ex.Message, "锐截 SharpCapture",
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                });
+                break;
+            case "ClosePins":
+                _pinManager?.CloseAll();
+                break;
+            case "OpenCaptureHistoryDir":
+                OpenDirectory(CaptureHistoryService.GetHistoryDirectory());
+                break;
+            case "ClearCaptureHistory":
+                CaptureHistoryService.Clear();
+                break;
             case "Screenshot":
                 StartCapture();
                 break;
@@ -1017,6 +1207,67 @@ public partial class App : System.Windows.Application
                 Shutdown();
                 break;
         }
+    }
+
+    /// <summary>托盘「最近截图」子菜单动作：复制 / 贴图 / 识别 / 删除（P0-4）</summary>
+    private void HandleHistoryAction(string action)
+    {
+        var sep = action.IndexOf(':');
+        if (sep < 0) return;
+        var kind = action[..sep];
+        var id = action[(sep + 1)..];
+        if (kind == "HistoryDelete")
+        {
+            CaptureHistoryService.Delete(id);
+            return;
+        }
+        var item = CaptureHistoryService.LoadAll().FirstOrDefault(i => i.Id == id);
+        if (item == null) return;
+        var bitmap = CaptureHistoryService.LoadImage(item);
+        if (bitmap == null)
+        {
+            System.Windows.MessageBox.Show("这张历史截图文件已被删除。", "锐截 SharpCapture",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        switch (kind)
+        {
+            case "HistoryCopy":
+                try
+                {
+                    var r = ClipboardHelper.SetImage(bitmap);
+                    if (!r.Success)
+                        System.Windows.MessageBox.Show(r.FriendlyMessage, "锐截 SharpCapture",
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                catch (Exception ex)
+                {
+                    System.Windows.MessageBox.Show("复制失败：" + ex.Message, "锐截 SharpCapture",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                finally { bitmap.Dispose(); }
+                break;
+            case "HistoryPin":
+                _pinManager?.Create(bitmap, _config?.PinOpacity ?? 0.9);
+                break;
+            case "HistoryOcr":
+                _ = Dispatcher.InvokeAsync(async () => await RunImageOcrAsync(bitmap));
+                break;
+            default:
+                bitmap.Dispose();
+                break;
+        }
+    }
+
+    /// <summary>在资源管理器中打开目录（不存在则先创建），失败忽略</summary>
+    private static void OpenDirectory(string dir)
+    {
+        try
+        {
+            System.IO.Directory.CreateDirectory(dir);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
+        }
+        catch { /* 打开目录失败忽略 */ }
     }
 
     /// <summary>把未处理异常写入日志（%APPDATA%\SharpCapture\error.log），便于事后排查</summary>

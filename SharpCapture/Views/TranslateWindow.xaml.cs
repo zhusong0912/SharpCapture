@@ -225,9 +225,126 @@ public partial class TranslateWindow : Window
     {
         NoTextNotice.Visibility = Visibility.Collapsed;
         _cards.Clear();
+        _historyRecorded = false; // 新一轮翻译开始，允许再次记录历史
         foreach (var e in engines)
             _cards.Add(new TranslationCard(e.Id, e.DisplayName,
                 e.Id.Equals("QwenGguf", System.StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private bool _historyRecorded;
+
+    /// <summary>记录本次翻译历史（P0-1）：由主程序在翻译完成后调用，失败忽略</summary>
+    public void RecordHistory()
+    {
+        if (_historyRecorded) return;
+        var source = SourceText.Text?.Trim();
+        if (string.IsNullOrEmpty(source)) return;
+        var done = _cards.Where(c => !c.IsBusy && string.IsNullOrEmpty(c.Error) && !string.IsNullOrWhiteSpace(c.Text)).ToList();
+        if (done.Count == 0) return;
+        var engine = string.Join(" / ", done.Select(c => c.EngineName));
+        var target = done.Count == 1
+            ? done[0].Text
+            : string.Join(Environment.NewLine + Environment.NewLine,
+                done.Select(c => $"【{c.EngineName}】{Environment.NewLine}{c.Text}"));
+        try
+        {
+            HistoryService.Add("translate", source, target, engine, SourceLanguageCode, TargetLanguageCode);
+            _historyRecorded = true;
+        }
+        catch { /* 历史记录失败忽略 */ }
+    }
+
+    /// <summary>打开翻译 / OCR 历史窗口，选中的原文带回原文框并重新翻译（P0-1）</summary>
+    private void HistoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var win = new HistoryWindow();
+            if (win.ShowDialog() == true && !string.IsNullOrWhiteSpace(win.SelectedText))
+            {
+                _suppressSourceChanged = true;
+                SourceText.Text = win.SelectedText;
+                _suppressSourceChanged = false;
+                TranslateButton.IsEnabled = true;
+                RequestTranslate();
+            }
+        }
+        catch (Exception ex)
+        {
+            HintText.Text = "打开历史失败：" + ex.Message;
+        }
+    }
+
+    /// <summary>导出译文（P0-11）：Markdown / TXT / JSON</summary>
+    private void ExportButton_Click(object sender, RoutedEventArgs e)
+    {
+        var source = SourceText.Text ?? string.Empty;
+        var done = _cards.Where(c => !c.IsBusy && string.IsNullOrEmpty(c.Error) && !string.IsNullOrWhiteSpace(c.Text)).ToList();
+        if (string.IsNullOrWhiteSpace(source) && done.Count == 0)
+        {
+            HintText.Text = "没有可导出的内容";
+            return;
+        }
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "Markdown 文件|*.md|文本文件|*.txt|JSON 文件|*.json",
+            FileName = $"SharpCapture_Translate_{DateTime.Now:yyyyMMdd_HHmmss}.md"
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            string content;
+            if (dlg.FilterIndex == 3)
+            {
+                content = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    kind = "translate",
+                    source,
+                    engine = done.Count == 1 ? done[0].EngineName : "multi",
+                    results = done.Select(c => new { engine = c.EngineName, text = c.Text }).ToList(),
+                    exportedAt = DateTime.Now.ToString("s")
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            }
+            else if (dlg.FilterIndex == 2)
+            {
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine("原文：");
+                sb.AppendLine(source);
+                sb.AppendLine();
+                foreach (var c in done)
+                {
+                    sb.AppendLine($"【{c.EngineName}】");
+                    sb.AppendLine(c.Text);
+                    sb.AppendLine();
+                }
+                content = sb.ToString();
+            }
+            else
+            {
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine("# 锐截翻译结果");
+                sb.AppendLine();
+                sb.AppendLine("## 原文");
+                sb.AppendLine();
+                sb.AppendLine(source);
+                sb.AppendLine();
+                sb.AppendLine("## 译文");
+                foreach (var c in done)
+                {
+                    sb.AppendLine();
+                    sb.AppendLine($"### {c.EngineName}");
+                    sb.AppendLine();
+                    sb.AppendLine(c.Text);
+                }
+                content = sb.ToString();
+            }
+            System.IO.File.WriteAllText(dlg.FileName, content, System.Text.Encoding.UTF8);
+            HintText.Text = "已导出：" + System.IO.Path.GetFileName(dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            HintText.Text = "导出失败：" + ex.Message;
+        }
     }
 
     /// <summary>回填单条引擎结果（由工作流逐条回调）</summary>
