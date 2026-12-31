@@ -65,7 +65,7 @@ public partial class HelpPage : SettingsPageBase
         yield return Entry(Key, "使用说明", "快速上手（默认热键与基本流程）", "启动托盘、默认热键 Alt+X/W/S/E/Q 与截图基本流程", "quick-start", "教程", "怎么用", "上手", "默认热键");
         yield return Entry(Key, "使用说明", "截图与标注工具说明", "各标注工具、快捷键、锚点编辑与删除、智能元素选择、序号拖动", "screenshot", "标注", "箭头", "马赛克", "快捷键", "UI元素", "智能选择", "滚轮", "Shift", "Alt", "序号", "拖动", "移动");
         yield return Entry(Key, "使用说明", "滚动长截图使用说明", "手动滚轮、左键结束、Esc 取消与缩略图预览", "scroll-capture", "长截图", "滚动截图");
-        yield return Entry(Key, "使用说明", "贴图使用说明", "贴图拖动、缩放、透明度与右键菜单、文字标注（荧光笔/下划线/删除线）", "pin", "贴图", "文字标注", "荧光笔", "波浪线", "直线", "删除线");
+        yield return Entry(Key, "使用说明", "贴图使用说明", "贴图拖动、缩放、透明度与右键菜单、文字标注（荧光笔/下划线/删除线）与标注选色", "pin", "贴图", "文字标注", "荧光笔", "波浪线", "直线", "删除线", "颜色", "选色");
         yield return Entry(Key, "使用说明", "文字识别（OCR）说明", "内置英文识别器与中文模型区别、识别语言、高精度模型按需下载与切换", "ocr", "OCR", "中文识别", "石膏板", "识别不准", "切换模型");
         yield return Entry(Key, "使用说明", "翻译与朗读说明", "各翻译引擎对比、并行翻译与语音朗读说明", "translate-help", "朗读", "翻译引擎对比", "语音");
         yield return Entry(Key, "使用说明", "本地模型格式与下载渠道说明", "GGUF Instruct 格式、推荐 Qwen2.5、下载渠道与导入", "models", "GGUF", "模型下载", "HuggingFace", "魔搭", "格式");

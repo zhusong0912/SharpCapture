@@ -77,6 +77,43 @@ public partial class PinWindow : Window
             _zoomIndicatorTimer.Stop();
             ZoomIndicator.Visibility = Visibility.Collapsed;
         };
+        // 回填上次在贴图里选过的标注颜色（未选过则保持默认色）
+        LoadMarkupColorFromConfig();
+    }
+
+    /// <summary>从配置回填上次选过的标注颜色；配置缺失或非法时保持默认色</summary>
+    private void LoadMarkupColorFromConfig()
+    {
+        var hex = AppState.Config?.PinMarkupColor;
+        if (!string.IsNullOrWhiteSpace(hex))
+        {
+            try
+            {
+                if (System.Windows.Media.ColorConverter.ConvertFromString(hex) is System.Windows.Media.Color c)
+                    _markupColor = c;
+            }
+            catch
+            {
+                _markupColor = null;
+            }
+        }
+        UpdateMarkupColorDot();
+    }
+
+    /// <summary>把当前选用的标注颜色写入配置，下次打开贴图继续沿用</summary>
+    private void SaveMarkupColorToConfig()
+    {
+        try
+        {
+            var cfg = AppState.Config ?? ConfigService.Load();
+            cfg.PinMarkupColor = _markupColor is { } c ? $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}" : string.Empty;
+            AppState.Config = cfg;
+            ConfigService.Save(cfg);
+        }
+        catch
+        {
+            // 配置保存失败不影响当前标注颜色使用
+        }
     }
 
     /// <summary>用截图 Bitmap 创建贴图窗（构造后即释放源位图：ToBitmapSource 已把像素拷入新缓冲）</summary>
@@ -676,6 +713,7 @@ public partial class PinWindow : Window
             }
         }
         UpdateMarkupColorDot();
+        SaveMarkupColorToConfig();
         ColorPalette.Visibility = Visibility.Collapsed;
     }
 
@@ -683,6 +721,7 @@ public partial class PinWindow : Window
     {
         _markupColor = null;
         UpdateMarkupColorDot();
+        SaveMarkupColorToConfig();
         ColorPalette.Visibility = Visibility.Collapsed;
     }
 

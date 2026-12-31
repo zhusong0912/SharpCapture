@@ -22,6 +22,9 @@ public sealed class AppConfig
     /// <summary>标注粗细：记住用户上次选的值，下次截图不再恢复默认</summary>
     public int AnnotationThickness { get; set; } = 3;
 
+    /// <summary>贴图文字标注颜色（#AARRGGBB）：记住上次选的颜色并在新贴图中回填；空字符串 = 使用各标注默认色</summary>
+    public string PinMarkupColor { get; set; } = string.Empty;
+
     /// <summary>更新包下载源：auto（Gitee 优先）/ gitee / github / ghproxy / ghfast</summary>
     public string UpdateDownloadSource { get; set; } = "auto";
 
